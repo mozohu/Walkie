@@ -29,13 +29,21 @@ for key, users in want.items():
         subprocess.run(['gpasswd', '-M', ','.join(target), g], check=True, stdout=subprocess.DEVNULL)
         changed |= cur ^ set(target)
     d = os.path.join(BASE, key)
-    os.makedirs(BASE, exist_ok=True); os.chown(BASE, pwd.getpwnam(SVC).pw_uid, grp.getgrnam('agentweb-users').gr_gid); os.chmod(BASE, 0o2750)
+    # ★12-03 資安審查 H2：這支以 root 跑，chown／chmod 預設會跟著 symlink 走。BASE 由 root 擁有（服務帳號放不進 symlink）、
+    # 目錄一律先 lstat 確認是真目錄，chown 用 follow_symlinks=False
+    os.makedirs(BASE, exist_ok=True)
+    if os.path.islink(BASE): sys.exit(f'{BASE} 是 symlink，拒絕')
+    os.chown(BASE, 0, 0, follow_symlinks=False); os.chmod(BASE, 0o755)
+    if os.path.lexists(d) and not (os.path.isdir(d) and not os.path.islink(d)): sys.exit(f'{d} 不是真目錄，拒絕')
     if not os.path.isdir(d):
-        os.makedirs(d)
+        os.mkdir(d, 0o2750)
         idx = os.path.join(d, 'INDEX.md')
-        with open(idx, 'w') as f: f.write(f'# 群組 {key} 的共用知識\n\n（只有這個群組的人讀得到。每行一則，跟問題有關就打開讀。）\n')
-        os.chown(idx, pwd.getpwnam(SVC).pw_uid, grp.getgrnam(g).gr_gid); os.chmod(idx, 0o640)
-    os.chown(d, pwd.getpwnam(SVC).pw_uid, grp.getgrnam(g).gr_gid); os.chmod(d, 0o2750)
+        fd = os.open(idx, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, 'w') as f: f.write(f'# 群組 {key} 的共用知識\n\n（只有這個群組的人讀得到。每行一則，跟問題有關就打開讀。）\n')
+        os.chown(idx, pwd.getpwnam(SVC).pw_uid, grp.getgrnam(g).gr_gid, follow_symlinks=False)
+    dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try: os.fchown(dfd, pwd.getpwnam(SVC).pw_uid, grp.getgrnam(g).gr_gid); os.fchmod(dfd, 0o2750)
+    finally: os.close(dfd)
     out[key] = target
 for g in (grp.getgrall() if data.get('prune') is True else []):
     if g.gr_name.startswith('awg-') and g.gr_name[4:] not in want and g.gr_mem:

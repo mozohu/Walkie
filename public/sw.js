@@ -3,6 +3,15 @@
 // - 頁面（navigation）：網路優先，離線時退回快取的畫面殼
 // - 圖示、manifest、pwa-install.js：先給快取、背景更新
 // ★ 這支檔本身由伺服器送 no-cache，改版才會生效
+// 語言：index.html 註冊時帶 ?lang=（sw.js?lang=en），這裡只有三句話，直接內建
+const LANG = (() => { try { return new URL(self.location.href).searchParams.get('lang') || 'zh-Hant'; } catch { return 'zh-Hant'; } })();
+const SW_I18N = {
+  en: { '離線中，管理介面需要連線': 'Offline: the admin page needs a connection', '分享檔案': 'Shared file', '通知': 'Notification' },
+  'zh-Hans': { '離線中，管理介面需要連線': '离线中，管理界面需要连线', '分享檔案': '分享文件', '通知': '通知' },
+  ja: { '離線中，管理介面需要連線': 'オフラインです。管理画面には接続が必要です', '分享檔案': '共有ファイル', '通知': '通知' },
+  ko: { '離線中，管理介面需要連線': '오프라인 상태입니다. 관리 화면은 연결이 필요합니다', '分享檔案': '공유 파일', '通知': '알림' },
+};
+const t = s => (SW_I18N[LANG] || {})[s] || s;
 const CACHE = 'agent-web-v6';   // v2：圖示改成每台主機不同；v3：管理介面（admin）不寫進主畫面快取；v4：推播通知；v5：分享進來的東西；v6：語音辨識器卡死的修正
 const SHELL = ['./', 'manifest.webmanifest', 'pwa-install.js'];
 // 從別的 App（LINE、Chrome、相簿…）分享進來的東西先寄放在這個快取，頁面開起來再取走。
@@ -29,7 +38,7 @@ async function stashShare(req, scope) {
     const files = fd.getAll('files').filter(f => f && typeof f === 'object' && f.size);
     const c = await caches.open(SHARE);
     await Promise.all(files.map((f, i) => c.put(new URL('./share-file-' + i, scope).href,
-      new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Share-Name': encodeURIComponent(f.name || ('分享檔案' + (i + 1))) } }))));
+      new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Share-Name': encodeURIComponent(f.name || (t('分享檔案') + (i + 1))) } }))));
     await c.put(new URL('./share-payload', scope).href, new Response(JSON.stringify({
       title: String(fd.get('title') || ''), text: String(fd.get('text') || ''),
       url: String(fd.get('url') || ''), files: files.length, at: Date.now(),
@@ -57,7 +66,7 @@ self.addEventListener('fetch', e => {
       // 只有主畫面才存成離線版（管理介面 admin 不能蓋掉它）
       if (res.ok && (rel === '' || rel === 'index.html')) { const copy = res.clone(); caches.open(CACHE).then(c => c.put('./', copy)); }
       return res;
-    }).catch(() => rel === 'admin' ? new Response('離線中，管理介面需要連線', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) : caches.match('./')));
+    }).catch(() => rel === 'admin' ? new Response(t('離線中，管理介面需要連線'), { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) : caches.match('./')));
     return;
   }
   e.respondWith(caches.match(req).then(hit => {
@@ -75,7 +84,7 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || '通知', {
+  e.waitUntil(self.registration.showNotification(d.title || t('通知'), {
     body: d.body || '', tag: d.tag || d.id || undefined, renotify: Boolean(d.tag),
     icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { id: d.id || null, url: d.url || null },
   }));

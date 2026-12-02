@@ -119,6 +119,9 @@ class FakeRec {
 }
 
 const sandbox = {
+  // 多國語系（12-03）：正式頁面由 i18n.js 提供，沙箱裡給一個「原文照回」的版本
+  tt: (k, p) => p == null ? k : String(k).replace(/\{(\w+)\}/g, (m, i) => (i in p ? String(p[i]) : m)),
+  I18N: { lang: 'zh-Hant', names: { 'zh-Hant': '繁體中文' }, supported: ['zh-Hant'], d: {}, set() {}, apply() {} },
   console, setTimeout, clearTimeout, setInterval, clearInterval, Promise, JSON, Math, Date, Error, URL, TextDecoder, TextEncoder, AbortController, RegExp,
   document, speechSynthesis, SpeechSynthesisUtterance: Utterance, SpeechRecognition: FakeRec,
   navigator: { onLine: true, userAgent: 'Mozilla/5.0 (Linux; Android 13) Chrome/131', serviceWorker: { getRegistration: async () => null, register: async () => null, addEventListener() {}, ready: Promise.resolve({ active: null }) }, wakeLock: { request: async () => null } },

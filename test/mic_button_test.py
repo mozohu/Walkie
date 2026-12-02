@@ -62,7 +62,7 @@ try:
         raise SystemExit('測試實例起不來')
     with sync_playwright() as pw:
         br = pw.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader'])
-        ctx = br.new_context(viewport={'width': 390, 'height': 844})
+        ctx = br.new_context(viewport={'width': 390, 'height': 844}, locale='zh-TW')
         ctx.add_cookies([{'name': 'agentweb', 'value': cookie('admin@example.com'), 'domain': '127.0.0.1', 'path': '/'}])
         ctx.add_init_script(FAKE_SR)
         pg = ctx.new_page()

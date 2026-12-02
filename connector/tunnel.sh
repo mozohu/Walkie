@@ -10,6 +10,6 @@ echo "$N" | grep -qE '^[a-z0-9-]{1,32}$' || { echo "remoteName 只能是小寫�
 H=$1; L="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/agent-web-connector/$H.sock"
 O="-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o LogLevel=ERROR"
 # 伺服器端預設不會清掉上次留下的 socket 檔（StreamLocalBindUnlink no），先刪再綁
-R=$(ssh $O "$H" 'umask 077; d=$HOME/.config/agent-web/remote; mkdir -p "$d" && chmod 700 "$d" && rm -f "$d/'"$N"'.sock" && echo "$d/'"$N"'.sock"' | tail -1)
+R=$(ssh $O -- "$H" 'umask 077; d=$HOME/.config/agent-web/remote; mkdir -p "$d" && chmod 700 "$d" && rm -f "$d/'"$N"'.sock" && echo "$d/'"$N"'.sock"' | tail -1)
 [ -n "$R" ]
-exec ssh -N -T $O -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -o ForwardAgent=no -R "$R:$L" "$H"
+exec ssh -N -T $O -o ExitOnForwardFailure=yes -o ClearAllForwardings=no -o ForwardAgent=no -R "$R:$L" -- "$H"

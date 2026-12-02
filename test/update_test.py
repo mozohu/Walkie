@@ -62,7 +62,7 @@ try:
         with sync_playwright() as pw:
             br = pw.chromium.launch()
             for w, h in ((1280, 800), (390, 844)):
-                ctx = br.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2)
+                ctx = br.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2, locale='zh-TW')
                 ctx.add_cookies([{'name': 'agentweb', 'value': cookie(), 'url': B}])
                 pg = ctx.new_page(); pg.goto(B + '/'); pg.wait_for_selector('#hdr:not([hidden])', timeout=15000)
                 pg.wait_for_function("document.querySelector('#verInfo').textContent.length > 0", timeout=10000)

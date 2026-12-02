@@ -26,7 +26,7 @@
 | 網域 | 一個指到這台主機的網域，和 HTTPS 憑證（Let's Encrypt 即可） |
 | Google 帳號 | 用來在 Google Cloud 建登入用的 OAuth 用戶端（免費） |
 
-介面目前只有**繁體中文**。
+介面有繁體中文、English、简体中文、日本語、한국어，照瀏覽器語言自動選，右上角選單可切換；文案字典在 `i18n/`，加語言＝加一個 `<lang>.json`。
 
 ## 2. 建服務帳號、安裝並登入 CLI
 
@@ -179,6 +179,7 @@ curl -s https://walkie.example.com/healthz  # 經代理只會回 {"ok":true}
 ```
 
 掛在子路徑（`https://example.com/walkie/`）時，`PUBLIC_URL` 要寫到子路徑，nginx 要帶 `X-Forwarded-Prefix`。
+**建議還是給 Walkie 一個獨立子網域**：同一個網域上其他服務的任何 XSS，都能用登入者的身分呼叫 Walkie 的 API（cookie 的 Path 擋不住同源腳本）。
 
 ## 8. 第一次登入與驗收
 

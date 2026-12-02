@@ -17,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { createKeyStore, DEFAULT_SERVICES, ROLES as KEY_ROLES } from './keys.mjs';
 import { PushStore } from './push.mjs';
 import { RemoteLink } from './remote.mjs';
+import { tmsg, terr, kp, tr, reqLang, inlineScript, trTemplates } from './i18n.mjs';
+const qkp = s => ({ question: String(s), ...kp(s) });   // 核准卡片的問句：文字＋k／p
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3960);
@@ -41,16 +43,18 @@ if (WEB_TOKEN && WEB_TOKEN.length < 16) {
   console.error('WEB_TOKEN 太短（至少 16 字元），拒絕啟動');
   process.exit(1);
 }
-fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(DATA_DIR, 0o700); } catch {}   // 12-03 審查：對話紀錄、用量、帳號清單都在這裡，不靠家目錄 750 擋
 
 // 語音（開車免持）模式送出的訊息前面加這段；回覆會被念出來，所以要口語、短、不要程式碼。
 // 這是給 agent 的上下文，不是進入語音畫面時要念給使用者的操作說明。
 // 常見誤聽與團隊用詞：每台主機不同，放 data/voice-terms.txt（一段文字，不進 git；沒有就不加）
 const VOICE_TERMS = (() => { try { return fs.readFileSync(path.join(DATA_DIR, 'voice-terms.txt'), 'utf8').trim(); } catch { return ''; } })();
-const VOICE_NOTE = '［語音模式：使用者正在開車，透過語音辨識下指令、聽語音朗讀回覆。' +
-  '辨識可能有同音錯字，請依上下文理解。回覆要口語、簡短（三到五句），先講結論；不要用表格、程式碼區塊、網址或長清單，必要細節寫成檔案再告訴他檔名。' +
-  VOICE_TERMS +
-  '語音只是讓他聽懂意思，細節他會自己看螢幕。要做刪除、覆寫、發佈、重啟正式服務、寄信、花錢等不可逆或對外的動作前，先用提問工具確認（選項要短，方便用講的回答）。］\n\n';
+const VOICE_NOTE_A = '［語音模式：使用者正在開車，透過語音辨識下指令、聽語音朗讀回覆。' +
+  '辨識可能有同音錯字，請依上下文理解。回覆要口語、簡短（三到五句），先講結論；不要用表格、程式碼區塊、網址或長清單，必要細節寫成檔案再告訴他檔名。';
+const VOICE_NOTE_B = '語音只是讓他聽懂意思，細節他會自己看螢幕。要做刪除、覆寫、發佈、重啟正式服務、寄信、花錢等不可逆或對外的動作前，先用提問工具確認（選項要短，方便用講的回答）。］\n\n';
+// 給 agent 的語音模式說明照使用者的語言（agent.lang＝最後送話的人的語言），agent 才會用同一種語言回
+const voiceNote = lang => tr(lang, VOICE_NOTE_A) + VOICE_TERMS + tr(lang, VOICE_NOTE_B);
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const uid = () => crypto.randomUUID();
@@ -98,7 +102,7 @@ function agentSpawn(cfg, bin, args) {
 
 function truncate(s, n = MAX_TOOL_OUTPUT) {
   if (typeof s !== 'string') s = s == null ? '' : JSON.stringify(s);
-  return s.length > n ? s.slice(0, n) + `\n…（截斷，共 ${s.length} 字）` : s;
+  return s.length > n ? s.slice(0, n) + tmsg('\n…（截斷，共 {0} 字）', [s.length]) : s;
 }
 
 function readJson(file, fallback) {
@@ -199,11 +203,11 @@ class Agent {
   }
 
   statusEvent() {
-    return { type: 'status', status: this.status, detail: this.detail };
+    return { type: 'status', status: this.status, detail: this.detail, ...(this.detailKP || {}) };
   }
   setStatus(status, detail = '') {
-    if (this.status === status && this.detail === detail) return;
-    this.status = status; this.detail = detail;
+    if (this.status === status && this.detail === String(detail)) return;
+    this.status = status; this.detail = String(detail); this.detailKP = kp(detail);
     this.broadcast(this.statusEvent());
     broadcastAgents();
   }
@@ -238,7 +242,7 @@ class Agent {
     this.dirty = true;
     this.broadcast({ type: 'patch', id, fields });
   }
-  notice(text, level = 'info') { this.addItem({ t: 'notice', text, level }); }
+  notice(text, level = 'info') { this.addItem({ t: 'notice', text: String(text), level, ...kp(text) }); }
 
   // ── 對外操作 ──
   async userSend(text, opts = {}) {
@@ -283,13 +287,13 @@ class Agent {
       this.initialSend = (async () => {
         await this.ensureRunning();
         // 語音模式：畫面只顯示使用者講的話，送給 agent 的前面加一段說明
-        await this.sendUser((voice ? VOICE_NOTE + text : text) + await this.filesNote(files), images);
+        await this.sendUser((voice ? voiceNote(this.lang || 'zh-Hant') + text : text) + await this.filesNote(files), images);
       })();
       await this.initialSend;
       if (this.inTurn && this.status !== 'waiting') this.setStatus('working', '');   // 等送出的空檔可能已經回完或在等核准
     } catch (e) {
       this.inTurn = false;
-      this.notice(`送出失敗：${e.message}`, 'error');
+      this.notice(tmsg('送出失敗：{0}', [e.message]), 'error');
       this.setStatus(this.proc ? 'idle' : 'error', e.message);
     } finally {
       this.initialSend = null;
@@ -320,9 +324,9 @@ class Agent {
     try {
       // 第一則正在建立 app-server turn 時，等它建立完就立刻 steer；訊息沒有存入等待佇列。
       if (this.initialSend) await this.initialSend;
-      await this.sendUser((voice ? VOICE_NOTE + text : text) + await this.filesNote(files), images);
+      await this.sendUser((voice ? voiceNote(this.lang || 'zh-Hant') + text : text) + await this.filesNote(files), images);
     } catch (e) {
-      this.notice(`送出失敗：${e.message}`, 'error');
+      this.notice(tmsg('送出失敗：{0}', [e.message]), 'error');
     }
   }
 
@@ -345,9 +349,9 @@ class Agent {
   noticeLimit(ev) {
     const L = Agent.limitInfo(ev);
     if (!L) return false;
-    const when = L.at ? `${L.at.toLocaleString('zh-TW', { hour12: false })} 之後恢復` : '過一段時間才會恢復';
-    this.notice(`${L.kind}用完了，${when}。這不是憑證問題，不用重新登入；等額度恢復或換一個有額度的帳號／模型。`, 'warn');
-    this.setStatus(this.status, `${L.kind}用完，${when}`);
+    const when = L.at ? tmsg('{0} 之後恢復', [L.at.toLocaleString('zh-TW', { hour12: false })]) : '過一段時間才會恢復';
+    this.notice(tmsg('{0}用完了，{1}。這不是憑證問題，不用重新登入；等額度恢復或換一個有額度的帳號／模型。', [L.kind, when]), 'warn');
+    this.setStatus(this.status, tmsg('{0}用完，{1}', [L.kind, when]));
     return true;
   }
 
@@ -372,11 +376,11 @@ class Agent {
   askApproval(qid, tool, reason, body, respond) {
     this.approvals ||= new Map();
     const item = this.addItem({ t: 'question', qid: String(qid), answer: null, approval: { tool, reason: String(reason || ''), body: String(body || '') },
-      questions: [{ id: 'approve', header: '核准', question: `${this.cfg.name}要執行 ${tool}`, options: [{ label: '允許', description: '' }, { label: '拒絕', description: '' }], multiSelect: false, allowOther: false }] });
+      questions: [{ id: 'approve', header: '核准', ...qkp(tmsg('{0}要執行 {1}', [this.cfg.name, tool])), options: [{ label: '允許', description: '' }, { label: '拒絕', description: '' }], multiSelect: false, allowOther: false }] });
     this.approvals.set(String(qid), { itemId: item.id, tool, respond });
     this.setStatus('waiting', '等你核准');
     // 沒有人開著畫面就推到手機
-    if (!this.clients.size && this.cfg.owner) push.notify({ to: [this.cfg.owner], title: `${this.cfg.name}：有動作等你核准`, body: tool, tag: `approve-${this.id}`, source: this.id })
+    if (!this.clients.size && this.cfg.owner) push.notify({ to: [this.cfg.owner], title: tr(langOf(this.cfg.owner), '{0}：有動作等你核准', [this.cfg.name]), body: tool, tag: `approve-${this.id}`, source: this.id })
       .then(({ note }) => broadcastNote(note)).catch(e => log(this.id, '推播失敗', e.message));
   }
   // 回答核准卡片；qid 不是核准卡片就回 false，呼叫端照原本的提問流程走
@@ -408,7 +412,7 @@ class Agent {
     this.closeOpenItems();
     for (const it of this.items) if (it.t === 'question' && !it.answer) this.patchItem(it.id, { answer: { skipped: true, note: '程序已結束' } });
     this.approvals?.clear();
-    const msg = `程序結束（code=${code}${signal ? ` signal=${signal}` : ''}）${stderrTail ? `\n${stderrTail}` : ''}`;
+    const msg = tmsg('程序結束（code={0}{1}）{2}', [code, signal ? ` signal=${signal}` : '', stderrTail ? `\n${stderrTail}` : '']);
     log(this.id, msg);
     this.crashes = [...this.crashes.filter(t => now() - t < 60000), now()];
     if (wasTurn) { this.addItem({ t: 'turn', ok: false, error: '程序中途結束' }); usage.add({ k: 'turn', agent: this.id, owner: this.cfg.owner || null, email: this.lastSender, provider: this.cfg.provider, ok: false, crashed: true }); }
@@ -486,9 +490,9 @@ class ClaudeAgent extends Agent {
         if (resumed && now() - started < 15000 && /No conversation found|not found/i.test(stderr)) {
           // session 檔不見了：換新的 session
           this.state = {}; this.saveState();
-          this.notice(`找不到 session，改開新的對話`, 'warn');
+          this.notice(tmsg('找不到 session，改開新的對話'), 'warn');
         }
-        if (!settled) { settled = true; reject(new Error(`claude 啟動失敗：${stderr.trim().slice(-500) || code}`)); }
+        if (!settled) { settled = true; reject(terr('claude 啟動失敗：{0}', [stderr.trim().slice(-500) || code])); }
         if (this.proc === proc) this.processExited(code, signal, stderr.trim().slice(-800));
       });
       readline.createInterface({ input: proc.stdout }).on('line', line => {
@@ -504,13 +508,13 @@ class ClaudeAgent extends Agent {
     const blocks = [];
     for (const im of images) {
       const full = imageAbsPath(this, im);
-      if (!full) { this.notice(`附圖找不到了：${im.name || im.file}`, 'warn'); continue; }
+      if (!full) { this.notice(tmsg('附圖找不到了：{0}', [im.name || im.file]), 'warn'); continue; }
       blocks.push({ type: 'image', source: { type: 'base64', media_type: im.mediaType || 'image/png', data: fs.readFileSync(full).toString('base64') } });
     }
     if (!blocks.length) return this.write({ type: 'user', message: { role: 'user', content: text } });
     // 圖直接給（看得到），檔案路徑也附上，要放大或再讀一次都用得到
     const paths = images.map(im => imageAbsPath(this, im)).filter(Boolean);
-    blocks.push({ type: 'text', text: `${text}${text ? '\n\n' : ''}（附圖：${paths.join('、')}）` });
+    blocks.push({ type: 'text', text: tmsg('{0}{1}（附圖：{2}）', [text, text ? '\n\n' : '', paths.join('、')]) });
     this.write({ type: 'user', message: { role: 'user', content: blocks } });
   }
 
@@ -519,7 +523,7 @@ class ClaudeAgent extends Agent {
       case 'system':
         if (ev.subtype === 'init' && ev.session_id) {
           if (ev.session_id !== this.state.sessionId) { this.state.sessionId = ev.session_id; this.saveState(); }
-          if (ev.apiKeySource && ev.apiKeySource !== 'none') this.notice(`注意：這個 session 用的是 API key（${ev.apiKeySource}），不是訂閱`, 'warn');
+          if (ev.apiKeySource && ev.apiKeySource !== 'none') this.notice(tmsg('注意：這個 session 用的是 API key（{0}），不是訂閱', [ev.apiKeySource]), 'warn');
         } else if (ev.subtype === 'status' && ev.status) {
           this.setStatus(this.status, ev.status === 'compacting' ? '壓縮對話中…' : this.detail);
         }
@@ -564,7 +568,7 @@ class ClaudeAgent extends Agent {
           item = this.addItem({ t: 'tool', name: b.name, summary: '', done: false });
           this.toolMap.set(b.id, item.id);
           this.toolJson.set(item.id, '');
-          this.setStatus('working', `執行 ${b.name}…`);
+          this.setStatus('working', tmsg('執行 {0}…', [b.name]));
         }
         if (item) this.blockMap.set(e.index, item.id);
         return;
@@ -741,7 +745,7 @@ class RemoteClaudeAgent extends ClaudeAgent {
   }
 
   async ensureRunning() {
-    if (!this.online) throw new Error(`${this.who}不在線（筆電關機、睡眠或斷網）`);
+    if (!this.online) throw terr('{0}不在線（筆電關機、睡眠或斷網）', [this.who]);
     return super.ensureRunning();
   }
   async spawn() {
@@ -764,14 +768,14 @@ class RemoteClaudeAgent extends ClaudeAgent {
   shutdown() { this.link.close(); }                       // 服務重啟：只斷線，筆電上的工作照跑
   dispose() { super.dispose(); setTimeout(() => this.link.close(), 500).unref(); }
   async restart() {
-    if (!this.online) throw new Error(`${this.who}不在線（筆電關機、睡眠或斷網）`);
+    if (!this.online) throw terr('{0}不在線（筆電關機、睡眠或斷網）', [this.who]);
     await this.stop();
     this.crashes = [];
     await this.ensureRunning();
     this.setStatus('idle');
   }
   async newSession() {
-    if (!this.online) throw new Error(`${this.who}不在線（筆電關機、睡眠或斷網）`);
+    if (!this.online) throw terr('{0}不在線（筆電關機、睡眠或斷網）', [this.who]);
     await this.stop();
     this.epoch = null; this.lastSeq = 0; this.pend.clear();
     await super.newSession();
@@ -781,17 +785,17 @@ class RemoteClaudeAgent extends ClaudeAgent {
     const lines = [];
     for (const f of files) {
       const full = fileAbsPath(this, f);
-      if (!full) { this.notice(`附檔找不到了：${f.name || f.file}`, 'warn'); continue; }
+      if (!full) { this.notice(tmsg('附檔找不到了：{0}', [f.name || f.file]), 'warn'); continue; }
       const r = await this.link.call('put', { name: path.basename(full), data: fs.readFileSync(full).toString('base64') }, 180000);
       lines.push(`- ${f.name || path.basename(full)}（${human(f.bytes || fs.statSync(full).size)}）：${r.path}`);
     }
-    return lines.length ? `\n\n（附檔，已經存在這台機器上，請直接讀這些路徑）\n${lines.join('\n')}` : '';
+    return lines.length ? tmsg('\n\n（附檔，已經存在這台機器上，請直接讀這些路徑）\n{0}', [lines.join('\n')]) : '';
   }
   async sendUser(text, images = []) {
     const blocks = [];
     for (const im of images) {
       const full = imageAbsPath(this, im);
-      if (!full) { this.notice(`附圖找不到了：${im.name || im.file}`, 'warn'); continue; }
+      if (!full) { this.notice(tmsg('附圖找不到了：{0}', [im.name || im.file]), 'warn'); continue; }
       blocks.push({ type: 'image', source: { type: 'base64', media_type: im.mediaType || 'image/png', data: fs.readFileSync(full).toString('base64') } });
     }
     if (text) blocks.push({ type: 'text', text });
@@ -813,13 +817,13 @@ class RemoteClaudeAgent extends ClaudeAgent {
         ? input.command + (Object.keys(input).some(k => !['command', 'description'].includes(k)) ? '\n' + JSON.stringify(input, null, 2) : '')
         : JSON.stringify(input, null, 2);
       item = this.addItem({ t: 'question', qid: ev.request_id, answer: null, approval: { tool: req.tool_name, reason: String(req.decision_reason || req.description || input.description || ''), body },
-        questions: [{ id: 'approve', header: '核准', question: `${this.who}要執行 ${req.tool_name}`, options: [{ label: '允許', description: '' }, { label: '拒絕', description: '' }], multiSelect: false, allowOther: false }] });
+        questions: [{ id: 'approve', header: '核准', ...qkp(tmsg('{0}要執行 {1}', [this.who, req.tool_name])), options: [{ label: '允許', description: '' }, { label: '拒絕', description: '' }], multiSelect: false, allowOther: false }] });
     }
     this.pend.set(ev.request_id, { itemId: item.id, tool: req.tool_name });
     this.inTurn = true;
     this.setStatus('waiting', req.tool_name === 'AskUserQuestion' ? '等你回答問題' : '等你核准');
     // 沒有人開著畫面就推到手機
-    if (!this.clients.size && this.cfg.owner) push.notify({ to: [this.cfg.owner], title: `${this.cfg.name}：${req.tool_name === 'AskUserQuestion' ? '有問題要問你' : '有動作等你核准'}`,
+    if (!this.clients.size && this.cfg.owner) push.notify({ to: [this.cfg.owner], title: tr(langOf(this.cfg.owner), req.tool_name === 'AskUserQuestion' ? '{0}：有問題要問你' : '{0}：有動作等你核准', [this.cfg.name]),
       body: req.tool_name, tag: `approve-${this.id}`, source: this.id }).then(({ note }) => broadcastNote(note)).catch(e => log(this.id, '推播失敗', e.message));
   }
 
@@ -853,18 +857,18 @@ class RemoteClaudeAgent extends ClaudeAgent {
   async sessions() { return (await this.link.call('sessions', {}, 60000)).sessions.map(s => ({ ...s, current: s.id === this.state.sessionId })); }
   // 接續筆電上的舊對話：換 session id，畫面先放最近的內容，下一則訊息才 --resume
   async resumeSession(id) {
-    if (this.inTurn || this.status === 'starting') throw new Error(`${this.who}正在工作，做完再換對話`);
+    if (this.inTurn || this.status === 'starting') throw terr('{0}正在工作，做完再換對話', [this.who]);
     const s = (await this.sessions()).find(x => x.id === id);
     if (!s) throw new Error('筆電上找不到這個對話');
     if (s.live && !s.current) throw new Error('這個對話正在別的視窗開著（VS Code 或終端機），關掉那邊才能接續');
     const { items } = await this.link.call('transcript', { sessionId: id }, 60000);
-    if (this.inTurn || this.status === 'starting') throw new Error(`${this.who}正在工作，做完再換對話`);
+    if (this.inTurn || this.status === 'starting') throw terr('{0}正在工作，做完再換對話', [this.who]);
     await this.newSession();
     this.state = { sessionId: id }; this.saveState();
     this.items = items.map(it => ({ ...it, id: this.newId(), done: true }));
     this.dirty = true; this.flush();
     this.broadcast({ type: 'snapshot', agent: this.meta(), items: this.items });
-    this.notice(`已接續「${s.title || id}」，以上是最近的內容`);
+    this.notice(tmsg('已接續「{0}」，以上是最近的內容', [s.title || id]));
     broadcastAgents();
   }
 }
@@ -889,7 +893,7 @@ class CodexAgent extends Agent {
     proc.stderr.on('data', d => { stderr = (stderr + d).slice(-2000); });
     proc.stdin.on('error', () => {});
     proc.on('exit', (code, signal) => {
-      for (const { reject } of this.rpcPending.values()) reject(new Error(`codex 已結束 ${stderr.trim().slice(-300)}`));
+      for (const { reject } of this.rpcPending.values()) reject(terr('codex 已結束 {0}', [stderr.trim().slice(-300)]));
       this.rpcPending.clear();
       if (this.proc === proc) this.processExited(code, signal, stderr.trim().slice(-800));
     });
@@ -904,7 +908,7 @@ class CodexAgent extends Agent {
     const id = ++this.rpcId;
     this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { this.rpcPending.delete(id); reject(new Error(`${method} 逾時`)); }, timeoutMs);
+      const t = setTimeout(() => { this.rpcPending.delete(id); reject(terr('{0} 逾時', [method])); }, timeoutMs);
       this.rpcPending.set(id, {
         resolve: v => { clearTimeout(t); resolve(v); },
         reject: e => { clearTimeout(t); reject(e); },
@@ -925,7 +929,7 @@ class CodexAgent extends Agent {
     let r;
     if (this.state.sessionId) {
       try { r = await this.rpc('thread/resume', { threadId: this.state.sessionId, ...common }); }
-      catch (e) { this.notice(`接回舊對話失敗（${e.message}），改開新的對話`, 'warn'); }
+      catch (e) { this.notice(tmsg('接回舊對話失敗（{0}），改開新的對話', [e.message]), 'warn'); }
     }
     if (!r) r = await this.rpc('thread/start', common);
     const tid = r?.thread?.id;
@@ -951,7 +955,7 @@ class CodexAgent extends Agent {
     } catch (e) {
       // 這版 codex 不吃 localImage：退成檔案路徑，讓它自己開來看
       log(this.id, 'localImage 失敗，改用路徑', e.message);
-      await send([{ type: 'text', text: `${text}${text ? '\n\n' : ''}（附圖，請讀這幾個檔：${paths.join('、')}）` }]);
+      await send([{ type: 'text', text: tmsg('{0}{1}（附圖，請讀這幾個檔：{2}）', [text, text ? '\n\n' : '', paths.join('、')]) }]);
     }
   }
 
@@ -997,11 +1001,11 @@ class CodexAgent extends Agent {
         const cmd = Array.isArray(p.command) ? p.command.join(' ') : p.command;
         const known = p.itemId && this.findItem(this.itemMap.get(p.itemId));
         const rest = Object.fromEntries(Object.entries(p).filter(([k]) => !['threadId', 'turnId', 'itemId', 'conversationId', 'callId', 'reason'].includes(k)));
-        const body = cmd ? cmd + (p.cwd ? `\n（在 ${p.cwd}）` : '') : (known?.input ? String(known.input) : JSON.stringify(rest, null, 2));
+        const body = cmd ? cmd + (p.cwd ? tmsg('\n（在 {0}）', [p.cwd]) : '') : (known?.input ? String(known.input) : JSON.stringify(rest, null, 2));
         return this.askApproval(m.id, tool, p.reason || '', body, ok => this.reply(m.id, ok ? yes : no));
       }
       case 'mcpServer/elicitation/request': return this.reply(m.id, { action: 'decline' });
-      default: return this.replyError(m.id, `agent-web 不支援 ${m.method}`);
+      default: return this.replyError(m.id, tmsg('agent-web 不支援 {0}', [m.method]));
     }
   }
 
@@ -1037,7 +1041,7 @@ class CodexAgent extends Agent {
       case 'error': {
         const msg = p.error?.message || JSON.stringify(p);
         let pretty = msg; try { pretty = JSON.parse(msg)?.error?.message || msg; } catch {}
-        this.notice(`codex 錯誤：${pretty}${p.willRetry ? '（會自動重試）' : ''}`, 'error');
+        this.notice(tmsg('codex 錯誤：{0}{1}', [pretty, p.willRetry ? '（會自動重試）' : '']), 'error');
         return;
       }
       default: return;
@@ -1099,7 +1103,7 @@ class CodexAgent extends Agent {
   interrupt() {
     this.expireApprovals('已中斷');
     if (this.pendingQ) this.answer(this.pendingQ.rpcId, null, true);
-    if (this.turnId) this.rpc('turn/interrupt', { threadId: this.state.sessionId, turnId: this.turnId }).catch(e => this.notice(`中斷失敗：${e.message}`, 'error'));
+    if (this.turnId) this.rpc('turn/interrupt', { threadId: this.state.sessionId, turnId: this.turnId }).catch(e => this.notice(tmsg('中斷失敗：{0}', [e.message]), 'error'));
   }
 }
 
@@ -1117,14 +1121,17 @@ function hostMemoryInstructions(cfg) {
   if (cfg.memory === false) return '';
   const dir = hostMemoryDir(cfg);
   let index = '', claudeMd = '';
-  try { index = fs.readFileSync(path.join(dir, 'MEMORY.md'), 'utf8'); } catch {}
-  try { claudeMd = fs.readFileSync(path.join(cfg.cwd || '', 'CLAUDE.md'), 'utf8'); } catch {}
+  // runAs 的 agent：只讀他家目錄底下的真實檔案（symlink 不跟），最多 256KB
+  const within = cfg.runAs ? guardBase({ cfg }) : null;
+  const readSmall = f => { const fd = openChecked(f, O.O_RDONLY, { within }); try { if (fs.fstatSync(fd).size > 262144) return ''; return fs.readFileSync(fd, 'utf8'); } finally { fs.closeSync(fd); } };
+  try { index = readSmall(path.join(dir, 'MEMORY.md')); } catch {}
+  try { claudeMd = readSmall(path.join(cfg.cwd || '', 'CLAUDE.md')); } catch {}
   if (!index && !claudeMd) return '';
   const cut = (s, n) => s.length > n ? s.slice(0, n) + '\n…（後面截掉了，需要時直接讀檔）' : s;
   const parts = [];
   if (index) parts.push([
     '# 這台主機的長期記憶（跟本機的 Claude Code 共用）',
-    `目錄：${dir}。MEMORY.md 是索引，每行指向同目錄一個 .md（一檔一事，開頭 frontmatter 有 name、description、metadata.type）。`,
+    tmsg('目錄：{0}。MEMORY.md 是索引，每行指向同目錄一個 .md（一檔一事，開頭 frontmatter 有 name、description、metadata.type）。', [dir]),
     '- 動手前先看下面的索引，跟這次任務有關的條目要打開原檔讀完；記憶可能過時，提到的檔案、服務、設定要先確認現況。',
     '- 使用者給了新的裁示或更正，或你學到以後用得上的事，照同樣格式寫成新檔（或更新既有檔），並在 MEMORY.md 加一行索引。不要記程式碼或 git 已經有的東西。',
     '- 這份記憶其他 agent 也在用：只動相關條目，不要整理、改寫或刪除別人的條目。',
@@ -1132,7 +1139,7 @@ function hostMemoryInstructions(cfg) {
     '## 目前的索引（MEMORY.md）',
     cut(index, MEMORY_MAX),
   ].join('\n'));
-  if (claudeMd) parts.push(`# 工作目錄的 CLAUDE.md（${path.join(cfg.cwd, 'CLAUDE.md')}，本機 agent 的共同指示）\n${cut(claudeMd, 15000)}`);
+  if (claudeMd) parts.push(tmsg('# 工作目錄的 CLAUDE.md（{0}，本機 agent 的共同指示）\n{1}', [path.join(cfg.cwd, 'CLAUDE.md'), cut(claudeMd, 15000)]));
   return parts.join('\n\n');
 }
 
@@ -1155,7 +1162,7 @@ function toolSummary(name, input = {}) {
     case 'WebFetch': return pick('url');
     case 'WebSearch': return pick('query');
     case 'Agent': case 'Task': return pick('description');
-    case 'TodoWrite': return `${(input.todos || []).length} 項`;
+    case 'TodoWrite': return tmsg('{0} 項', [(input.todos || []).length]);
     case 'AskUserQuestion': return (input.questions || []).map(q => q.question).join(' / ');
     default: return truncate(JSON.stringify(input), 200);
   }
@@ -1193,10 +1200,10 @@ function readUsersConfig() {
   if (!Array.isArray(cfgs)) return { list: null, source: file };
   const home = process.env.HOME || os.homedir();
   const emails = (process.env.ALLOWED_EMAILS || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!emails.length) return { list: null, source: `${file}（舊設定要設 ALLOWED_EMAILS）` };
+  if (!emails.length) return { list: null, source: tmsg('{0}（舊設定要設 ALLOWED_EMAILS）', [file]) };
   // 舊設定：所有帳號共用同一組 agents（只建立一次，其他帳號用 shared 指向它們）
   const list = emails.map((email, i) => ({ email, home, agents: i === 0 ? cfgs : [], shared: cfgs.map(c => c.id) }));
-  return { list, source: `${file}（ALLOWED_EMAILS 共用）`, legacy: true };
+  return { list, source: tmsg('{0}（ALLOWED_EMAILS 共用）', [file]), legacy: true };
 }
 
 // 家目錄檢查（管理介面也用來顯示）
@@ -1226,47 +1233,47 @@ function buildUsers(list, strict) {
   if (!Array.isArray(list) || !list.length) return { errors: ['帳號清單是空的或讀不到'], skipped, users: out, cfgs };
   for (const u of list) {
     const email = String(u?.email || '').trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { errors.push(`email 格式不對：${u?.email || '（空白）'}`); continue; }
-    if (out.has(email) || skipped.some(x => x.email === email)) { errors.push(`帳號重複：${email}`); continue; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { errors.push(tmsg('email 格式不對：{0}', [u?.email || '（空白）'])); continue; }
+    if (out.has(email) || skipped.some(x => x.email === email)) { errors.push(tmsg('帳號重複：{0}', [email])); continue; }
     const home = u.home ? path.resolve(String(u.home)) : '';
     const hc = home ? homeCheck(home) : {};
     let skip = null;
     if (!home) skip = '沒填家目錄';
-    else if (!hc.exists) skip = `家目錄 ${home} 不存在`;
-    else if (!hc.owned && !hc.runAs) skip = `家目錄 ${home} 的主人不是一般帳號`;
-    else if (!hc.owned && !hc.sudoOk) skip = `家目錄 ${home} 屬於 ${hc.runAs}，但 agent-web 沒有權限以它執行（root 跑 deploy/run-as-setup.sh ${hc.runAs}）`;
+    else if (!hc.exists) skip = tmsg('家目錄 {0} 不存在', [home]);
+    else if (!hc.owned && !hc.runAs) skip = tmsg('家目錄 {0} 的主人不是一般帳號', [home]);
+    else if (!hc.owned && !hc.sudoOk) skip = tmsg('家目錄 {0} 屬於 {1}，但 agent-web 沒有權限以它執行（root 跑 deploy/run-as-setup.sh {2}）', [home, hc.runAs, hc.runAs]);
     if (skip) { (strict ? errors : skipped).push(strict ? `${email}：${skip}` : { email, reason: skip }); continue; }
-    for (const sid of u.shared || []) if (!(list.some(x => (x.agents || []).some(c => c?.id === sid)))) errors.push(`${email}：共用的 agent ${sid} 不存在`);
+    for (const sid of u.shared || []) if (!(list.some(x => (x.agents || []).some(c => c?.id === sid)))) errors.push(tmsg('{0}：共用的 agent {1} 不存在', [email, sid]));
     const ids = new Set(u.shared || []);
     for (const c of u.agents || []) {
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(c?.id || '')) { errors.push(`${email}：agent id 只能用英數、- 和 _（${c?.id || '空白'}）`); continue; }
-      if (cfgs.has(c.id)) { errors.push(`agent id 重複：${c.id}（要全機唯一）`); continue; }
-      if (!['claude', 'codex'].includes(c.provider)) { errors.push(`${c.id}：provider 只能是 claude 或 codex`); continue; }
-      if (!String(c.name || '').trim()) { errors.push(`${c.id}：要有顯示名稱`); continue; }
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(c?.id || '')) { errors.push(tmsg('{0}：agent id 只能用英數、- 和 _（{1}）', [email, c?.id || '空白'])); continue; }
+      if (cfgs.has(c.id)) { errors.push(tmsg('agent id 重複：{0}（要全機唯一）', [c.id])); continue; }
+      if (!['claude', 'codex'].includes(c.provider)) { errors.push(tmsg('{0}：provider 只能是 claude 或 codex', [c.id])); continue; }
+      if (!String(c.name || '').trim()) { errors.push(tmsg('{0}：要有顯示名稱', [c.id])); continue; }
       if (c.remote != null) {
         // 筆電上的 agent（remote＝~/.config/agent-web/remote/<名稱>.sock）：等於能用筆電，只給管理員自己的帳號
-        if (!/^[a-z0-9-]{1,32}$/.test(c.remote) || c.provider !== 'claude') { errors.push(`${c.id}：remote 只能是小寫英數的 socket 名稱、類型只能是 claude`); continue; }
-        if (!ADMIN_EMAILS.has(email) || !hc.owned) { errors.push(`${c.id}：remote agent 只能放在管理員自己的帳號`); continue; }
+        if (!/^[a-z0-9-]{1,32}$/.test(c.remote) || c.provider !== 'claude') { errors.push(tmsg('{0}：remote 只能是小寫英數的 socket 名稱、類型只能是 claude', [c.id])); continue; }
+        if (!ADMIN_EMAILS.has(email) || !hc.owned) { errors.push(tmsg('{0}：remote agent 只能放在管理員自己的帳號', [c.id])); continue; }
         const { bin, cwd, extraArgs, runAs, ...rest } = c;
         cfgs.set(c.id, { ...rest, name: String(c.name).trim(), owner: email, home, runAs: null }); ids.add(c.id); continue;
       }
       const cfg = { ...c, name: String(c.name).trim(), owner: email, home, cwd: c.cwd ? path.resolve(home, c.cwd) : home, runAs: hc.owned ? null : hc.runAs };
       if (cfg.runAs) {
         // 以別的帳號執行：服務帳號看不到它家目錄裡面，只檢查路徑規則（跟 launch 的限制一樣）
-        if (!c.bin || !(c.bin.startsWith(home + '/.local/bin/') || /^\/usr\/(local\/)?bin\//.test(c.bin))) { errors.push(`${c.id}：以 ${cfg.runAs} 執行時，執行檔要在 ${home}/.local/bin、/usr/local/bin 或 /usr/bin 底下`); continue; }
-        if (!(cfg.cwd === home || cfg.cwd.startsWith(home + '/'))) { errors.push(`${c.id}：工作目錄要在家目錄底下`); continue; }
+        if (!c.bin || !(c.bin.startsWith(home + '/.local/bin/') || /^\/usr\/(local\/)?bin\//.test(c.bin))) { errors.push(tmsg('{0}：以 {1} 執行時，執行檔要在 {2}/.local/bin、/usr/local/bin 或 /usr/bin 底下', [c.id, cfg.runAs, home])); continue; }
+        if (!(cfg.cwd === home || cfg.cwd.startsWith(home + '/'))) { errors.push(tmsg('{0}：工作目錄要在家目錄底下', [c.id])); continue; }
       } else {
-        if (strict && c.bin && !binOk(c.bin)) { errors.push(`${c.id}：執行檔 ${c.bin} 不存在或不能執行`); continue; }
-        if (strict && !homeCheck(cfg.cwd).exists) { errors.push(`${c.id}：工作目錄 ${cfg.cwd} 不存在`); continue; }
+        if (strict && c.bin && !binOk(c.bin)) { errors.push(tmsg('{0}：執行檔 {1} 不存在或不能執行', [c.id, c.bin])); continue; }
+        if (strict && !homeCheck(cfg.cwd).exists) { errors.push(tmsg('{0}：工作目錄 {1} 不存在', [c.id, cfg.cwd])); continue; }
       }
       cfgs.set(c.id, cfg); ids.add(c.id);
     }
-    if (!ids.size && !ADMIN_EMAILS.has(email)) { (strict ? errors : skipped).push(strict ? `${email}：沒有任何 agent` : { email, reason: '沒有任何 agent' }); continue; }
+    if (!ids.size && !ADMIN_EMAILS.has(email)) { (strict ? errors : skipped).push(strict ? tmsg('{0}：沒有任何 agent', [email]) : { email, reason: '沒有任何 agent' }); continue; }
     const role = u.role == null || u.role === '' ? 'user' : String(u.role);
-    if (!['user', 'viewer'].includes(role)) { errors.push(`${email}：角色只能是一般（user）或唯讀監控（viewer）`); continue; }
+    if (!['user', 'viewer'].includes(role)) { errors.push(tmsg('{0}：角色只能是一般（user）或唯讀監控（viewer）', [email])); continue; }
     const groups = [...new Set((Array.isArray(u.groups) ? u.groups : []).map(g => String(g).trim().toLowerCase()).filter(Boolean))];
     const badG = groups.filter(g => !/^[a-z0-9-]{1,24}$/.test(g));
-    if (badG.length) { errors.push(`${email}：群組代號只能用小寫英數與 -（${badG.join('、')}）`); continue; }
+    if (badG.length) { errors.push(tmsg('{0}：群組代號只能用小寫英數與 -（{1}）', [email, badG.join('、')])); continue; }
     out.set(email, { email, home, agentIds: ids, runAs: hc.owned ? null : hc.runAs, role, groups });
   }
   return { errors, skipped, users: out, cfgs };
@@ -1285,7 +1292,7 @@ function applyUsers(built) {
   }
   for (const id of built.cfgs.keys()) if (!agents.has(id)) plan.push(['add', id]);
   const blocked = plan.filter(([op, id]) => (op === 'remove' || op === 'replace') && busy(agents.get(id))).map(([, id]) => id);
-  if (blocked.length) return { errors: [`${blocked.join('、')} 正在工作，等它做完再改（或先在管理介面中斷）`] };
+  if (blocked.length) return { errors: [tmsg('{0} 正在工作，等它做完再改（或先在管理介面中斷）', [blocked.join('、')])] };
   for (const [op, id] of plan) {
     const nc = built.cfgs.get(id);
     if (op === 'remove') { agents.get(id).dispose(); agents.delete(id); }
@@ -1327,7 +1334,7 @@ function commitUsers(list, actor, how, strict = true) {
 //    只能動自己名下的 agent（cfg.owner＝自己）；舊設定裡 shared 的 agent 不算自己的。改完走 commitUsers（非 strict），寫 data/users.json、記紀錄。
 const MAX_AGENTS_PER_USER = Math.max(1, Number(process.env.MAX_AGENTS_PER_USER) || 2);
 const AGENT_NAME_RE = /^[^\x00-\x1f\x7f]{1,40}$/;
-const selfErr = (msg, status) => Object.assign(new Error(msg), { status });
+const selfErr = (msg, status) => Object.assign(new Error(String(msg)), { status }, kp(msg));
 function selfInfo(u) {
   const own = [...(u.agentIds || [])].filter(id => agents.get(id)?.cfg.owner === u.email);
   const max = isAdmin(u) ? null : MAX_AGENTS_PER_USER;
@@ -1351,18 +1358,18 @@ function selfEdit(u, act, body) {
     const provider = String(body.provider || '');
     if (!['claude', 'codex'].includes(provider)) throw selfErr('類型只能是 Claude Code（claude）或 Codex（codex）', 400);
     const info = selfInfo(u);
-    if (info.max != null && entry.agents.length >= info.max) throw selfErr(`每人最多 ${info.max} 個 agent，先刪一個再新增`, 400);
+    if (info.max != null && entry.agents.length >= info.max) throw selfErr(tmsg('每人最多 {0} 個 agent，先刪一個再新增', [info.max]), 400);
     const name = String(body.name || '').trim() || label(provider);
     if (!AGENT_NAME_RE.test(name)) throw selfErr('名稱 1～40 字，不能有控制字元', 400);
     const base = (u.runAs || u.email.split('@')[0]).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'user';
     const taken = new Set([...agents.keys(), ...list.flatMap(x => (x.agents || []).map(c => c?.id))]);
     let id = `${base}-${provider}`; for (let n = 2; taken.has(id); n++) id = `${base}-${provider}-${n}`;
     const bin = body.bin ? String(body.bin) : defaultBin(u, provider);
-    if (!u.runAs && !binOk(bin)) throw selfErr(`${label(provider)} 的執行檔 ${bin} 不存在或不能執行`, 400);
+    if (!u.runAs && !binOk(bin)) throw selfErr(tmsg('{0} 的執行檔 {1} 不存在或不能執行', [label(provider), bin]), 400);
     const cfg = { id, name, provider, bin }; if (body.model) cfg.model = String(body.model).slice(0, 80);
     entry.agents.push(cfg);
     const hc = homeCheck(u.home);
-    const warning = u.runAs && hc[provider === 'codex' ? 'codexBin' : 'claudeBin'] === false ? `已新增，但這台還沒裝 ${label(provider)}（${bin}），請管理員跑 run-as-setup.sh 之後才能用` : null;
+    const warning = u.runAs && hc[provider === 'codex' ? 'codexBin' : 'claudeBin'] === false ? tmsg('已新增，但這台還沒裝 {0}（{1}），請管理員跑 run-as-setup.sh 之後才能用', [label(provider), bin]) : null;
     return { list, id, name, provider, warning };
   }
   const id = String(body.id || '');
@@ -1405,17 +1412,17 @@ function saveUsersHistory(list) {
 function usersDiff(a = [], b = []) {
   const map = l => new Map((l || []).map(u => [String(u.email || '').toLowerCase(), u]));
   const A = map(a), B = map(b), out = [];
-  for (const [e] of B) if (!A.has(e)) out.push(`新增帳號 ${e}`);
-  for (const [e] of A) if (!B.has(e)) out.push(`移除帳號 ${e}`);
+  for (const [e] of B) if (!A.has(e)) out.push(tmsg('新增帳號 {0}', [e]));
+  for (const [e] of A) if (!B.has(e)) out.push(tmsg('移除帳號 {0}', [e]));
   for (const [e, nb] of B) {
     const na = A.get(e); if (!na) continue;
-    if ((na.home || '') !== (nb.home || '')) out.push(`${e} 家目錄 ${na.home} → ${nb.home}`);
-    if ((na.role || 'user') !== (nb.role || 'user')) out.push(`${e} 角色 ${na.role || 'user'} → ${nb.role || 'user'}`);
-    if (JSON.stringify([...(na.groups || [])].sort()) !== JSON.stringify([...(nb.groups || [])].sort())) out.push(`${e} 群組 ${(na.groups || []).join(',') || '（無）'} → ${(nb.groups || []).join(',') || '（無）'}`);
+    if ((na.home || '') !== (nb.home || '')) out.push(tmsg('{0} 家目錄 {1} → {2}', [e, na.home, nb.home]));
+    if ((na.role || 'user') !== (nb.role || 'user')) out.push(tmsg('{0} 角色 {1} → {2}', [e, na.role || 'user', nb.role || 'user']));
+    if (JSON.stringify([...(na.groups || [])].sort()) !== JSON.stringify([...(nb.groups || [])].sort())) out.push(tmsg('{0} 群組 {1} → {2}', [e, (na.groups || []).join(',') || '（無）', (nb.groups || []).join(',') || '（無）']));
     const ia = new Map((na.agents || []).map(x => [x.id, x])), ib = new Map((nb.agents || []).map(x => [x.id, x]));
-    for (const [id] of ib) if (!ia.has(id)) out.push(`${e} 新增 agent ${id}`);
-    for (const [id] of ia) if (!ib.has(id)) out.push(`${e} 移除 agent ${id}`);
-    for (const [id, xb] of ib) { const xa = ia.get(id); if (xa && JSON.stringify(xa) !== JSON.stringify(xb)) out.push(`${e} 修改 agent ${id}`); }
+    for (const [id] of ib) if (!ia.has(id)) out.push(tmsg('{0} 新增 agent {1}', [e, id]));
+    for (const [id] of ia) if (!ib.has(id)) out.push(tmsg('{0} 移除 agent {1}', [e, id]));
+    for (const [id, xb] of ib) { const xa = ia.get(id); if (xa && JSON.stringify(xa) !== JSON.stringify(xb)) out.push(tmsg('{0} 修改 agent {1}', [e, id])); }
   }
   return out;
 }
@@ -1433,7 +1440,7 @@ function syncGroups() {
   for (const g of readJson(GROUPS_KNOWN, [])) want[g] = [];
   for (const u of users.values()) for (const g of u.groups || []) { (want[g] ||= []); if (u.runAs) want[g].push(u.runAs); }
   try { writeJsonAtomic(GROUPS_KNOWN, Object.keys(want)); } catch {}
-  if (!fs.existsSync(GROUPS_HELPER)) { groupsState = { ok: false, note: `沒有安裝 ${GROUPS_HELPER}（root 跑 deploy/run-as-setup.sh）`, want }; return groupsState; }
+  if (!fs.existsSync(GROUPS_HELPER)) { groupsState = { ok: false, note: tmsg('沒有安裝 {0}（root 跑 deploy/run-as-setup.sh）', [GROUPS_HELPER]), want }; return groupsState; }
   const r = spawnSync('sudo', ['-n', GROUPS_HELPER], { input: JSON.stringify({ groups: want, prune: process.env.GROUPS_PRUNE === '1' }), encoding: 'utf8', timeout: 15000 });
   let out = null; try { out = JSON.parse(r.stdout || ''); } catch {}
   groupsState = r.status === 0 && out ? { ok: true, at: now(), ...out } : { ok: false, at: now(), note: (r.stderr || r.error?.message || '不明錯誤').trim().slice(0, 300), want };
@@ -1487,8 +1494,8 @@ const isActive = a => a.inTurn || ['starting', 'working', 'waiting'].includes(a.
 function sendLimit(u, a) {
   if (a.cfg.remote || isActive(a)) return null;      // 筆電上的不吃這台的資源
   if (!u.all && u.agentIds && [...u.agentIds].filter(id => agents.get(id) && !agents.get(id).cfg.remote && isActive(agents.get(id))).length >= LIMITS.perUser)
-    return `你已經有 ${LIMITS.perUser} 個 agent 同時在工作，等其中一個做完再送`;
-  if ([...agents.values()].filter(a => !a.cfg.remote && isActive(a)).length >= LIMITS.total) return `主機上同時執行的 agent 已達上限（${LIMITS.total}），請稍後再送`;
+    return tmsg('你已經有 {0} 個 agent 同時在工作，等其中一個做完再送', [LIMITS.perUser]);
+  if ([...agents.values()].filter(a => !a.cfg.remote && isActive(a)).length >= LIMITS.total) return tmsg('主機上同時執行的 agent 已達上限（{0}），請稍後再送', [LIMITS.total]);
   return null;
 }
 
@@ -1521,7 +1528,7 @@ async function pushApi(req, res, p, user, url) {
   if (p === '/api/push/subscribe') return send(res, 200, { ok: true, devices: push.subscribe(email, body.subscription, req.headers['user-agent']) });
   if (p === '/api/push/unsubscribe') return send(res, 200, { ok: true, removed: push.unsubscribe(email, String(body.endpoint || '')), devices: push.countFor(email) });
   if (p === '/api/push/test') {
-    const { note, ...r } = await push.notify({ to: [email], title: '測試通知', body: '收到這則就代表這台裝置的推播開好了。', tag: 'test', source: 'agent-web' });
+    const { note, ...r } = await push.notify({ to: [email], title: tr(langOf(email), '測試通知'), body: tr(langOf(email), '收到這則就代表這台裝置的推播開好了。'), tag: 'test', source: 'agent-web' });
     broadcastNote(note);
     return send(res, 200, r);
   }
@@ -1552,7 +1559,7 @@ const keyStore = createKeyStore({ dataDir: DATA_DIR, prefix: process.env.KEY_PRE
 const KEY_HOME_FILE = /^[A-Za-z0-9._-]+$/.test(process.env.KEY_HOME_FILE || '') ? process.env.KEY_HOME_FILE : 'service-key';
 const KB_KEY_REL = path.join('.config', 'agent-web', KEY_HOME_FILE);
 function installKbKey(u, key) {
-  if (u.runAs) { const r = launchSync(u.runAs, ['set-kb-key'], key); if (!r.ok) throw new Error(`放進家目錄失敗：${r.err || '不明原因'}`); return; }
+  if (u.runAs) { const r = launchSync(u.runAs, ['set-kb-key'], key); if (!r.ok) throw terr('放進家目錄失敗：{0}', [r.err || '不明原因']); return; }
   const f = path.join(u.home, KB_KEY_REL);
   fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', key, { mode: 0o600 }); fs.renameSync(f + '.tmp', f);
 }
@@ -1581,8 +1588,8 @@ const SPEAK_PROMPT = [
 
 class Speaker {
   // run：誰的身分跑（{ bin, runAs, home }）。服務帳號自己的用主機登入；別的 Linux 帳號經 launch 用他自己的訂閱token
-  constructor(run, model) {
-    this.run = run; this.model = model; this.proc = null; this.count = 0;
+  constructor(run, model, lang = 'zh-Hant') {
+    this.run = run; this.model = model; this.lang = lang; this.proc = null; this.count = 0;
     this.chain = Promise.resolve(); this.pending = null; this.idle = null;
     this.cache = new Map();   // hash → 改寫結果（「重複」或重新整理時不用再跑）
     this.dir = run.runAs ? run.home : path.join(DATA_DIR, 'speak');
@@ -1591,7 +1598,7 @@ class Speaker {
   start() {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--model', this.model, '--tools', '', '--no-session-persistence', '--setting-sources', '',
-      '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', SPEAK_PROMPT];
+      '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', tr(this.lang, SPEAK_PROMPT)];
     // 改寫不需要思考，關掉可省一兩秒才出第一個字（經 env 傳，sudo 也帶得過去）
     const proc = agentSpawn({ provider: 'claude', runAs: this.run.runAs || null, home: this.run.home, cwd: this.dir }, '/usr/bin/env', ['MAX_THINKING_TOKENS=0', this.run.bin, ...args]);
     this.proc = proc; this.count = 0;
@@ -1633,7 +1640,7 @@ class Speaker {
     // 對話會累積在同一個程序裡，每 20 則重開一次，避免越來越慢
     if (!this.proc || this.count >= 20) { this.kill(); this.start(); }
     this.count++; this.touch();
-    const msg = `【他剛才問的話】\n${ask || '（沒有）'}\n\n【agent 的回覆】\n${text}`;
+    const msg = tmsg('【他剛才問的話】\n{0}\n\n【agent 的回覆】\n{1}', [ask || '（沒有）', text]);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending = null; this.kill(); reject(new Error('改寫逾時')); }, 30000);
       this.pending = { onDelta, resolve: v => { clearTimeout(timer); resolve(v); }, reject: e => { clearTimeout(timer); reject(e); } };
@@ -1704,7 +1711,7 @@ function settingsSave(patch, by) {
   return settingsState();
 }
 function writeSettings() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   fs.writeFileSync(JUDGE_FILE, JSON.stringify({ permission: AGENT_PERM,
     judge: { enabled: JUDGE.enabled, url: JUDGE.url, model: JUDGE.model, key: JUDGE.key } }, null, 2), { mode: 0o600 });
 }
@@ -1754,8 +1761,8 @@ async function voiceRoute(text, ctx) {
     status: '問 agent 現在做到哪、好了沒、還要多久',
     exit: '要關掉或離開語音模式',
   };
-  for (const a of ctx.agents || []) criteria['switch:' + a.id] = `要切換到另一個 agent「${a.name}」`;
-  const ans = await judge(`使用者正在開車，用語音操作 AI agent。agent 目前狀態：${ctx.status || '未知'}。他說：「${text}」`,
+  for (const a of ctx.agents || []) criteria['switch:' + a.id] = tmsg('要切換到另一個 agent「{0}」', [a.name]);
+  const ans = await judge(tmsg('使用者正在開車，用語音操作 AI agent。agent 目前狀態：{0}。他說：「{1}」', [ctx.status || '未知', text]),
     { act: { type: 'choice', instructions: '這句話是要操作語音介面，還是要交給 agent？選最符合的一項。', criteria } });
   const a = ans?.act; if (!a) return null;
   return { action: a.choice, confidence: a.confidence };
@@ -1766,13 +1773,13 @@ async function voiceAnswer(text, q) {
   const opts = (q.options || []).map(o => typeof o === 'string' ? o : o?.label).filter(Boolean);
   if (!opts.length) return null;
   const qs = {};
-  if (q.multiSelect) opts.forEach((l, i) => { qs['o' + i] = { type: 'boolean', instructions: `問題是「${q.question}」，使用者用語音回答「${text}」。他有選「${l}」嗎？` }; });
+  if (q.multiSelect) opts.forEach((l, i) => { qs['o' + i] = { type: 'boolean', instructions: tmsg('問題是「{0}」，使用者用語音回答「{1}」。他有選「{2}」嗎？', [q.question, text, l]) }; });
   else {
-    const criteria = {}; opts.forEach((l, i) => { criteria['o' + i] = `選「${l}」（第 ${i + 1} 個${i === opts.length - 1 ? '，也就是最後一個' : ''}）`; });
+    const criteria = {}; opts.forEach((l, i) => { criteria['o' + i] = tmsg('選「{0}」（第 {1} 個{2}）', [l, i + 1, i === opts.length - 1 ? '，也就是最後一個' : '']); });
     criteria.other = '說的不是上面任何一個選項（自己講了別的答案）';
-    qs.pick = { type: 'choice', instructions: `問題是「${q.question}」，選項依序是：${opts.map((l, i) => `${i + 1}.${l}`).join('、')}。使用者用語音回答「${text}」，他選的是哪一個？`, criteria };
+    qs.pick = { type: 'choice', instructions: tmsg('問題是「{0}」，選項依序是：{1}。使用者用語音回答「{2}」，他選的是哪一個？', [q.question, opts.map((l, i) => `${i + 1}.${l}`).join('、'), text]), criteria };
   }
-  const ans = await judge(`開車中的語音回答：「${text}」`, qs);
+  const ans = await judge(tmsg('開車中的語音回答：「{0}」', [text]), qs);
   if (!ans) return null;
   if (q.multiSelect) return { labels: opts.filter((_, i) => (ans['o' + i]?.probability || 0) >= 0.7) };
   const p = ans.pick; if (!p) return null;
@@ -1782,7 +1789,7 @@ async function voiceAnswer(text, q) {
 
 // 模糊的回覆能不能直接念
 async function directlySpeakable(text) {
-  const ans = await judge(`要念給開車駕駛聽的文字：\n${text.slice(0, 3000)}`, {
+  const ans = await judge(tmsg('要念給開車駕駛聽的文字：\n{0}', [text.slice(0, 3000)]), {
     hard: { type: 'boolean', instructions: '這段文字照字念出來，裡面有沒有不適合用聽的內容（程式碼、指令、檔案路徑、網址、編號或雜湊、一串數字、很多英文名稱、表格或長清單）？' } });
   const p = ans?.hard?.probability;
   return p == null ? null : p < 0.3;
@@ -1794,21 +1801,22 @@ async function directlySpeakable(text) {
 const SPEAK_MODEL = process.env.SPEAK_MODEL || 'haiku';
 const SPEAK_BIN = process.env.SPEAK_BIN || [...agents.values()].find(a => a.cfg.provider !== 'codex' && !a.cfg.runAs && !a.cfg.remote)?.cfg.bin || '';
 const speakers = new Map();   // 'self' 或 'runas:<user>' → Speaker
-function speakerFor(u) {
+function speakerFor(u, lang = 'zh-Hant') {
   if (SPEAK_MODEL === 'off' || !u) return null;
   if (u.runAs) {
     const a = [...(u.agentIds || [])].map(id => agents.get(id)).find(x => x?.cfg.provider === 'claude');
     if (!a) return null;
-    const key = 'runas:' + u.runAs;
-    if (!speakers.has(key)) speakers.set(key, new Speaker({ bin: a.cfg.bin || 'claude', runAs: u.runAs, home: u.home }, SPEAK_MODEL));
+    const key = 'runas:' + u.runAs + ':' + lang;
+    if (!speakers.has(key)) speakers.set(key, new Speaker({ bin: a.cfg.bin || 'claude', runAs: u.runAs, home: u.home }, SPEAK_MODEL, lang));
     return speakers.get(key);
   }
   if (!SPEAK_BIN) return null;
-  if (!speakers.has('self')) speakers.set('self', new Speaker({ bin: SPEAK_BIN, runAs: null, home: process.env.HOME }, SPEAK_MODEL));
-  return speakers.get('self');
+  const key = 'self:' + lang;
+  if (!speakers.has(key)) speakers.set(key, new Speaker({ bin: SPEAK_BIN, runAs: null, home: process.env.HOME }, SPEAK_MODEL, lang));
+  return speakers.get(key);
 }
 // 換了訂閱token：這個人的改寫程序重開才會用新的
-function resetSpeaker(u) { const k = u.runAs ? 'runas:' + u.runAs : null; if (k && speakers.has(k)) { speakers.get(k).kill(); speakers.delete(k); } }
+function resetSpeaker(u) { if (!u.runAs) return; for (const [k, sp] of speakers) if (k.startsWith('runas:' + u.runAs + ':')) { sp.kill(); speakers.delete(k); } }
 
 
 
@@ -1836,7 +1844,7 @@ function tokenStatus(u) {
 function saveToken(u, token) {
   if (u.runAs) {
     const r = launchSync(u.runAs, ['set-token'], token);
-    if (!r.ok) throw new Error(`寫入失敗：${r.err || '不明原因'}`);
+    if (!r.ok) throw terr('寫入失敗：{0}', [r.err || '不明原因']);
   } else {
     const f = path.join(u.home, TOKEN_REL);
     if (!token) fs.rmSync(f, { force: true });
@@ -1867,7 +1875,7 @@ function testClaude(u) {
       clearTimeout(timer);
       let r = null; try { r = JSON.parse(out.trim().split('\n').pop()); } catch {}
       if (r && !r.is_error) return resolve({ ok: true, provider: 'claude', reply: String(r.result || '').slice(0, 200), ms: now() - t0, model: Object.keys(r.modelUsage || {})[0] || null });
-      const msg = (r?.result || err || out || `結束碼 ${code}`).toString().trim().slice(0, 400);
+      const msg = (r?.result || err || out || tmsg('結束碼 {0}', [code])).toString().trim().slice(0, 400);
       resolve({ ok: false, provider: 'claude', error: msg, ms: now() - t0 });
     });
     proc.on('error', e => { clearTimeout(timer); resolve({ ok: false, provider: 'claude', error: e.message }); });
@@ -1887,12 +1895,14 @@ function testCodex(u) {
       clearTimeout(timer);
       const text = (out + '\n' + err).replace(/^WARNING:[^\n]*\n?/gm, '').trim();   // codex 對 CODEX_HOME 在 /tmp 會印 WARNING，不是錯
       if (code === 0) return resolve({ ok: true, provider: 'codex', reply: (text.split('\n').pop() || 'OK').slice(0, 200), ms: now() - t0 });
-      resolve({ ok: false, provider: 'codex', error: (text || `結束碼 ${code}`).slice(0, 400), ms: now() - t0 });
+      resolve({ ok: false, provider: 'codex', error: (text || tmsg('結束碼 {0}', [code])).slice(0, 400), ms: now() - t0 });
     });
     proc.on('error', e => { clearTimeout(timer); resolve({ ok: false, provider: 'codex', error: e.message }); });
   });
 }
 const testProvider = (u, provider) => provider === 'codex' ? testCodex(u) : testClaude(u);
+const tokenTests = new Map();   // email|provider → { pending, at }（M5 節流）
+const TOKEN_TEST_COOLDOWN_MS = Number(process.env.TOKEN_TEST_COOLDOWN_MS ?? 5000);
 
 // ── 訂閱用量（12-02 維護者：「右上角選項裡面加上 agent 的週／5 小時使用量」）──
 // 用這個 agent 自己的身分問它自己的 CLI，不碰任何內部端點、不花額度：
@@ -1941,11 +1951,11 @@ function claudeUsage(cfg) {
     proc.on('close', code => {
       clearTimeout(timer);
       let r = null; try { r = JSON.parse(out.trim().split('\n').pop()); } catch {}
-      if (!r || r.is_error || typeof r.result !== 'string') return resolve({ error: (r?.result || err || out || `結束碼 ${code}`).toString().trim().slice(0, 300) });
+      if (!r || r.is_error || typeof r.result !== 'string') return resolve({ error: (r?.result || err || out || tmsg('結束碼 {0}', [code])).toString().trim().slice(0, 300) });
       const u = parseClaudeUsage(r.result);
       resolve(u || { error: '看不懂 Claude Code 的 /usage 輸出（可能是用 API key，不是訂閱）', raw: r.result.slice(0, 300) });
     });
-    proc.on('error', e => { clearTimeout(timer); resolve({ error: e.message }); });
+    proc.on('error', e => { clearTimeout(timer); resolve({ error: e.message, ...kp(e) }); });
   });
 }
 function codexUsage(cfg) {
@@ -1956,8 +1966,8 @@ function codexUsage(cfg) {
     const timer = setTimeout(() => finish({ error: 'Codex 20 秒沒有回應' }), 20000);
     const send = o => { try { proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n'); } catch {} };
     proc.stdin.on('error', () => {});
-    proc.on('error', e => finish({ error: e.message }));
-    proc.on('exit', code => finish({ error: `Codex 結束了（碼 ${code}）` }));
+    proc.on('error', e => finish({ error: e.message, ...kp(e) }));
+    proc.on('exit', code => finish({ error: tmsg('Codex 結束了（碼 {0}）', [code]) }));
     readline.createInterface({ input: proc.stdout }).on('line', line => {
       let m; try { m = JSON.parse(line); } catch { return; }
       if (m.id === 1) { send({ method: 'initialized' }); send({ id: 2, method: 'account/rateLimits/read' }); return; }
@@ -2093,7 +2103,7 @@ function startAuth(u, provider = 'claude') {
     s.exited = true; s.exitCode = code;
     if (provider === 'codex') {
       if (code === 0) s.success = true;
-      else if (!s.success) s.error = s.out.match(/\b(?:error|failed|denied|expired)[^\n]*/i)?.[0]?.trim() || `Codex 結束了（碼 ${code}），沒有完成登入`;
+      else if (!s.success) s.error = s.out.match(/\b(?:error|failed|denied|expired)[^\n]*/i)?.[0]?.trim() || tmsg('Codex 結束了（碼 {0}），沒有完成登入', [code]);
     }
     for (const w of [...s.waiters]) w();
   });
@@ -2147,7 +2157,7 @@ function sshAvailable(u) {
 // 讀這個人的 authorized_keys：keys 是認得的公鑰；有認不得的內容（例如有人手動加了帶選項的）就 foreign=true，網頁不改它
 function readSshKeys(u) {
   const r = launchSync(u.runAs, ['ssh-keys-get']);
-  if (!r.ok) throw new Error(`讀不到金鑰：${r.err || '不明原因'}`);
+  if (!r.ok) throw terr('讀不到金鑰：{0}', [r.err || '不明原因']);
   const keys = []; let foreign = false;
   for (const line of r.out.split('\n')) {
     const t = line.trim(); if (!t || t.startsWith('#')) continue;
@@ -2158,7 +2168,7 @@ function readSshKeys(u) {
 function writeSshKeys(u, keys) {
   const txt = keys.map(k => `${k.type} ${k.b64}${k.comment ? ' ' + k.comment : ''}`).join('\n') + (keys.length ? '\n' : '');
   const r = launchSync(u.runAs, ['ssh-keys-set'], txt);
-  if (!r.ok) throw new Error(`寫入失敗：${r.err || '不明原因'}`);
+  if (!r.ok) throw terr('寫入失敗：{0}', [r.err || '不明原因']);
 }
 // 服務帳號本身：只能看，不能從網頁改（服務帳號通常在 sudo 群組，網頁登入被盜就等於整台被拿走，所以不開放寫入）。
 // 帶選項（from=、command=…）的行也列出來，標明「有限制條件」。
@@ -2197,7 +2207,7 @@ function addSshKey(u, raw) {
   const cur = readSshKeys(u);
   if (cur.foreign) throw new Error('你的 authorized_keys 有網頁認不得的內容，請找管理員處理');
   if (cur.keys.some(x => x.fp === k.fp)) throw new Error('這把公鑰已經加過了');
-  if (cur.keys.length >= SSH_MAX_KEYS) throw new Error(`每人最多 ${SSH_MAX_KEYS} 把，請先刪掉不用的`);
+  if (cur.keys.length >= SSH_MAX_KEYS) throw terr('每人最多 {0} 把，請先刪掉不用的', [SSH_MAX_KEYS]);
   writeSshKeys(u, [...cur.keys, k]);
   sshMetaUpdate(u.email, m => ({ ...m, [k.fp]: { comment: k.comment, type: k.type, addedAt: now() } }));
   return k;
@@ -2220,7 +2230,7 @@ let sshLogCache = { at: 0, days: 0, data: null };
 function sshSessions(days) {
   if (!sshLogCache.data || sshLogCache.days !== days || now() - sshLogCache.at > 20000) {
     const r = spawnSync('sudo', ['-n', SSH_LOG, String(days)], { encoding: 'utf8', timeout: 70000, maxBuffer: 32 * 1024 * 1024 });
-    if (r.status !== 0) throw new Error(`讀不到 SSH 紀錄：${(r.stderr || r.error?.message || '').trim() || '不明原因'}（root 跑 deploy/run-as-setup.sh 安裝 ssh-log）`);
+    if (r.status !== 0) throw terr('讀不到 SSH 紀錄：{0}（root 跑 deploy/run-as-setup.sh 安裝 ssh-log）', [(r.stderr || r.error?.message || '').trim() || '不明原因']);
     sshLogCache = { at: now(), days, data: JSON.parse(r.stdout) };
   }
   const { members, events } = sshLogCache.data;
@@ -2261,7 +2271,7 @@ async function meApi(req, res, p, user) {
     const token = String(body.token || '').replace(/\s+/g, '');
     // 只接受清除；綁定一律走授權連結（維護者 11-12：不要「直接貼 token」）
     if (token) return send(res, 400, { error: '請用「取得授權連結」綁定' });
-    try { saveToken(user, token); } catch (e) { return send(res, 500, { error: e.message }); }
+    try { saveToken(user, token); } catch (e) { return send(res, 500, { error: e.message, ...kp(e) }); }
     log('訂閱 token', token ? '設定' : '清除', user.email);
     usage.add({ k: 'token', email: user.email, action: token ? 'set' : 'clear' });
     return send(res, 200, tokenStatus(user));
@@ -2269,7 +2279,7 @@ async function meApi(req, res, p, user) {
   if (req.method === 'POST' && p === '/api/me/token/auth/start') {
     const body = await readBody(req, 4096);
     const provider = String(body.provider || 'claude');
-    let s; try { s = startAuth(user, provider); } catch (e) { return send(res, 400, { error: e.message }); }
+    let s; try { s = startAuth(user, provider); } catch (e) { return send(res, 400, { error: e.message, ...kp(e) }); }
     const ready = x => x.url && (x.provider !== 'codex' || x.code);
     await waitAuth(s, x => ready(x) || x.error || x.exited, 30000);
     if (!ready(s)) { const err = s.error || '拿不到登入連結'; log('登入連結失敗', provider, user.email, s.out.slice(-300)); endAuth(user.email); return send(res, 500, { error: err }); }
@@ -2278,7 +2288,7 @@ async function meApi(req, res, p, user) {
     let pushed = false;
     if (provider === 'codex' && s.code && push.countFor(user.email) > 0) {
       try {
-        const { note, ...r } = await push.notify({ to: [user.email], title: 'Codex 登入代碼', body: `${s.code.replace(/-/g, '')}（15 分鐘內有效）貼到 ChatGPT 裝置碼頁的第一格；顯示的 ${s.code} 連字號不用輸入`, tag: 'codex-device', source: 'codex-login' });
+        const { note, ...r } = await push.notify({ to: [user.email], title: 'Codex 登入代碼', body: tmsg('{0}（15 分鐘內有效）貼到 ChatGPT 裝置碼頁的第一格；顯示的 {1} 連字號不用輸入', [s.code.replace(/-/g, ''), s.code]), tag: 'codex-device', source: 'codex-login' });
         broadcastNote(note); pushed = r.sent > 0;
       } catch (e) { log('推送 Codex 代碼失敗', user.email, e.message); }
     }
@@ -2294,20 +2304,20 @@ async function meApi(req, res, p, user) {
     if (!(s.success || s.error || s.exited)) return send(res, 200, { done: false, provider: s.provider, url: s.url, code: s.code });
     const provider = s.provider, name = provider === 'codex' ? 'Codex' : 'Claude Code';
     if (!s.success) {
-      const why = s.error || (s.exited ? `${name} 自己結束了（碼 ${s.exitCode}）` : `${name} 沒有確認登入成功`);
+      const why = s.error || (s.exited ? tmsg('{0} 自己結束了（碼 {1}）', [name, s.exitCode]) : tmsg('{0} 沒有確認登入成功', [name]));
       const screen = authScreen(s, 8), f = saveAuthDebug(user, s, why);
       endAuth(user.email);
       log(`${name} 登入失敗`, user.email, why, f || '', '｜畫面：', screen.replace(/\n/g, ' ⏎ ').slice(0, 600));
       usage.add({ k: 'token', email: user.email, action: 'auth-login', provider, ok: false, reason: why, screen: screen.slice(0, 600) });
-      return send(res, 200, { done: true, ok: false, provider, error: `${why}${screen && !s.error ? `\n${name} 畫面最後顯示：\n${screen}` : ''}` });
+      return send(res, 200, { done: true, ok: false, provider, error: `${why}${screen && !s.error ? tmsg('\n{0} 畫面最後顯示：\n{1}', [name, screen]) : ''}` });
     }
     endAuth(user.email);
-    if (provider === 'claude') { try { saveToken(user, ''); } catch (e) { return send(res, 500, { error: e.message }); } }
+    if (provider === 'claude') { try { saveToken(user, ''); } catch (e) { return send(res, 500, { error: e.message, ...kp(e) }); } }
     const verified = await testProvider(user, provider);
     if (!verified.ok) {
       log(`${name} 登入後驗證失敗`, user.email, verified.error);
       usage.add({ k: 'token', email: user.email, action: 'auth-login', provider, ok: false, reason: verified.error });
-      return send(res, 200, { done: true, ok: false, provider, error: `登入完成，但實際驗證失敗：${verified.error}` });
+      return send(res, 200, { done: true, ok: false, provider, error: tmsg('登入完成，但實際驗證失敗：{0}', [verified.error]) });
     }
     if (provider === 'codex') for (const a of providerAgents(user, 'codex')) a.markEnvChanged('已登入 Codex（ChatGPT），下一則訊息會用它重新啟動');
     log(`${name} 登入並驗證成功`, user.email);
@@ -2332,21 +2342,21 @@ async function meApi(req, res, p, user) {
     const err = s.error;
     if (!s.success) {
       // 失敗：把 Claude Code 當時畫面（遮掉 token）記下來，管理介面與主機紀錄都看得到，也直接告訴使用者
-      const why = err || (s.exited ? 'Claude Code 自己結束了' : `等了 ${Math.round((now() - t0) / 1000)} 秒沒拿到 token`);
+      const why = err || (s.exited ? 'Claude Code 自己結束了' : tmsg('等了 {0} 秒沒拿到 token', [Math.round((now() - t0) / 1000)]));
       const screen = authScreen({ out: s.out.slice(mark - 200 > 0 ? mark - 200 : 0) }, 8);
       const f = saveAuthDebug(user, s, why);
       endAuth(user.email);
       log('Claude 登入失敗', user.email, why, f || '', '｜畫面：', screen.replace(/\n/g, ' ⏎ ').slice(0, 600));
       usage.add({ k: 'token', email: user.email, action: 'auth-login', ok: false, reason: why, screen: screen.slice(0, 600) });
-      return send(res, 400, { error: `${err || 'Claude Code 沒有確認登入成功'}${screen && !err ? `\nClaude 畫面最後顯示：\n${screen}` : ''}` });
+      return send(res, 400, { error: `${err || 'Claude Code 沒有確認登入成功'}${screen && !err ? tmsg('\nClaude 畫面最後顯示：\n{0}', [screen]) : ''}` });
     }
     endAuth(user.email);
-    try { saveToken(user, ''); } catch (e) { return send(res, 500, { error: e.message }); }
+    try { saveToken(user, ''); } catch (e) { return send(res, 500, { error: e.message, ...kp(e) }); }
     const verified = await testClaude(user);
     if (!verified.ok) {
       log('Claude 登入後驗證失敗', user.email, verified.error);
       usage.add({ k: 'token', email: user.email, action: 'auth-login', ok: false, reason: verified.error });
-      return send(res, 400, { error: `登入完成，但實際驗證失敗：${verified.error}` });
+      return send(res, 400, { error: tmsg('登入完成，但實際驗證失敗：{0}', [verified.error]) });
     }
     log('Claude 登入並驗證成功', user.email);
     usage.add({ k: 'token', email: user.email, action: 'auth-login', ok: true });
@@ -2356,20 +2366,20 @@ async function meApi(req, res, p, user) {
   if (req.method === 'POST' && ['/api/me/agents/create', '/api/me/agents/rename', '/api/me/agents/delete', '/api/me/agents/permission'].includes(p)) {
     const act = p.split('/').pop();
     const body = await readBody(req, 16 * 1024);
-    let edit; try { edit = selfEdit(user, act, body); } catch (e) { return send(res, e.status || 500, { error: e.message }); }
-    const r = commitUsers(edit.list, user.email, `使用者自己${{ create: '新增', rename: '改名', delete: '刪除', permission: '改執行權限' }[act]} agent`, false);
+    let edit; try { edit = selfEdit(user, act, body); } catch (e) { return send(res, e.status || 500, { error: e.message, ...kp(e) }); }
+    const r = commitUsers(edit.list, user.email, tmsg('使用者自己{0} agent', [{ create: '新增', rename: '改名', delete: '刪除', permission: '改執行權限' }[act]]), false);
     if (!r.ok) return send(res, r.status, { error: r.errors.join('；') });
     usage.add({ k: 'self', email: user.email, action: act, agent: edit.id, name: edit.name, from: edit.from, provider: edit.provider });
     const nu = users.get(user.email) || user;   // commitUsers 換了 users map，這個請求手上的 user 是舊的
     return send(res, 200, { ok: true, id: edit.id, warning: edit.warning || null, self: selfInfo(nu), agents: visibleAgents(nu).map(a => a.meta()) });
   }
   if (req.method === 'GET' && p === '/api/me/ssh-keys') {
-    try { return send(res, 200, sshKeysStatus(user)); } catch (e) { return send(res, 500, { error: e.message }); }
+    try { return send(res, 200, sshKeysStatus(user)); } catch (e) { return send(res, 500, { error: e.message, ...kp(e) }); }
   }
   if (req.method === 'POST' && (p === '/api/me/ssh-keys' || p === '/api/me/ssh-keys/delete')) {
     const body = await readBody(req, 16 * 1024);
     const del = p.endsWith('/delete');
-    let k; try { k = del ? removeSshKey(user, String(body.fp || '')) : addSshKey(user, body.key); } catch (e) { return send(res, 400, { error: e.message }); }
+    let k; try { k = del ? removeSshKey(user, String(body.fp || '')) : addSshKey(user, body.key); } catch (e) { return send(res, 400, { error: e.message, ...kp(e) }); }
     log('SSH 金鑰', del ? '刪除' : '加入', user.email, user.runAs, k.fp, k.comment);
     usage.add({ k: 'sshkey', email: user.email, action: del ? 'remove' : 'add', user: user.runAs, fp: k.fp, keyType: k.type, comment: k.comment });
     return send(res, 200, sshKeysStatus(user));
@@ -2378,7 +2388,11 @@ async function meApi(req, res, p, user) {
     const body = await readBody(req, 4096);
     const provider = String(body.provider || 'claude');
     if (!['claude', 'codex'].includes(provider)) return send(res, 400, { error: 'provider 只能是 claude 或 codex' });
-    const r = await testProvider(user, provider);
+    // ★12-03 資安審查 M5：每次測試都會起一個子程序，每帳號同時只准一個、30 秒內不重測
+    const tk = user.email + '|' + provider, last = tokenTests.get(tk);
+    if (last && (last.pending || now() - last.at < TOKEN_TEST_COOLDOWN_MS)) return send(res, 429, { error: last.pending ? '上一次測試還在跑' : '剛測過了，等幾秒再試' });
+    tokenTests.set(tk, { pending: true, at: now() });
+    let r; try { r = await testProvider(user, provider); } finally { tokenTests.set(tk, { pending: false, at: now() }); }
     usage.add({ k: 'token', email: user.email, action: 'test', provider, ok: r.ok });
     return send(res, 200, r);
   }
@@ -2453,7 +2467,7 @@ async function adminApi(req, res, p, user) {
       try {
         return send(res, 200, judgeOnly ? judgeSave(body, user.email)
           : settingsSave(body, user.email));
-      } catch (e) { return send(res, e.code === 400 ? 400 : 500, { error: e.message }); }
+      } catch (e) { return send(res, e.code === 400 ? 400 : 500, { error: e.message, ...kp(e) }); }
     }
   }
   if (req.method === 'GET' && p === '/api/admin/overview') return send(res, 200, adminOverview());
@@ -2467,7 +2481,7 @@ async function adminApi(req, res, p, user) {
   }
   if (req.method === 'GET' && p === '/api/admin/ssh') {
     const days = Math.max(1, Math.min(90, Number(new URL(req.url, 'http://x').searchParams.get('days')) || 30));
-    try { return send(res, 200, sshSessions(days)); } catch (e) { return send(res, 500, { error: e.message }); }
+    try { return send(res, 200, sshSessions(days)); } catch (e) { return send(res, 500, { error: e.message, ...kp(e) }); }
   }
   if (req.method === 'POST' && p === '/api/admin/check') {
     const body = await readBody(req, 16 * 1024);
@@ -2488,11 +2502,15 @@ async function adminApi(req, res, p, user) {
     return send(res, 200, { audit: keyStore.audit({ keyId: q.get('keyId') || null, limit: Number(q.get('limit')) || 200 }) });
   }
   const protectedOwner = o => !isSuperAdmin(user) && ADMIN_EMAILS.has(String(o || '').trim().toLowerCase());
+  // ★12-03 資安審查 M1：agent-inject 金鑰能對擁有者的所有 agent 送訊息（他若開 full，就是以他的 Linux 帳號執行）；
+  // 非超級管理員只能把這種金鑰掛在自己名下
+  const injectForOther = (services, owner) => !isSuperAdmin(user) && (services || []).includes(INJECT_SERVICE) && String(owner || '').trim().toLowerCase() !== user.email;
   if (req.method === 'POST' && p === '/api/admin/keys/issue') {
     const b = await readBody(req, 16 * 1024);
     if (protectedOwner(b.owner)) return send(res, 403, { error: '不能發行掛在管理員本人名下的金鑰' });
+    if (injectForOther(b.services, b.owner)) return send(res, 403, { error: '能注入 agent 的金鑰只能掛在自己名下（超級管理員除外）' });
     let r; try { r = keyStore.issue({ agentId: b.agentId, name: b.name, owner: b.owner, purpose: b.purpose, services: b.services, role: b.role || 'agent', expiresAt: b.expiresAt || null }, user.email); }
-    catch (e) { return send(res, 400, { error: e.message }); }
+    catch (e) { return send(res, 400, { error: e.message, ...kp(e) }); }
     let installed = false, installError = null;
     if (b.install) {
       const u = users.get(String(b.owner || '').toLowerCase());
@@ -2508,11 +2526,12 @@ async function adminApi(req, res, p, user) {
     const cur = keyStore.list().find(k => k.id === km[1]);
     if (cur && protectedOwner(cur.owner)) return send(res, 403, { error: '管理員本人的金鑰只有管理員本人能改' });
     if (km[2] === 'update' && b.owner != null && protectedOwner(b.owner)) return send(res, 403, { error: '不能把金鑰改掛到管理員本人名下' });
+    if (km[2] === 'update' && cur && injectForOther(b.services ?? cur.services, b.owner ?? cur.owner)) return send(res, 403, { error: '能注入 agent 的金鑰只能掛在自己名下（超級管理員除外）' });
     try {
       const k = km[2] === 'update' ? keyStore.update(km[1], b, user.email) : keyStore.setEnabled(km[1], km[2] === 'enable', user.email);
       usage.add({ k: 'admin', email: user.email, action: 'key-' + km[2], agent: k.agentId });
       return send(res, 200, { apiKey: k });
-    } catch (e) { return send(res, 400, { error: e.message }); }
+    } catch (e) { return send(res, 400, { error: e.message, ...kp(e) }); }
   }
   const m = p.match(/^\/api\/admin\/agents\/([A-Za-z0-9_-]+)\/(interrupt|restart|stop)$/);
   if (req.method === 'POST' && m) {
@@ -2564,9 +2583,11 @@ function sessionEmail(req) {
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const viaProxy = req => Boolean(req.headers['x-real-ip'] || req.headers['x-forwarded-for']) || !LOOPBACK.has(req.socket.remoteAddress || '');
 // 回傳這個請求的帳號（{ email, home, agentIds }），沒登入回 null
+const userLang = new Map();   // email → 最後一次請求的語言（推播、通知用）
+const langOf = email => userLang.get(String(email || '').toLowerCase()) || 'zh-Hant';
 function requestUser(req) {
   const email = sessionEmail(req);
-  if (email) return userFor(email);
+  if (email) { userLang.set(email, reqLang(req)); return userFor(email); }
   const h = req.headers.authorization || '';
   if (!(Boolean(WEB_TOKEN) && !viaProxy(req) && h.startsWith('Bearer ') && safeEq(h.slice(7), WEB_TOKEN))) return null;
   const as = String(req.headers['x-agent-web-as'] || '').trim().toLowerCase();
@@ -2583,7 +2604,7 @@ async function verifyGoogle(idToken) {
   if (!['accounts.google.com', 'https://accounts.google.com'].includes(info.iss)) return [null, '簽發者不對'];
   if (String(info.email_verified) !== 'true' || !(Number(info.exp) > now() / 1000)) return [null, '登入憑證無效或已過期'];
   const email = String(info.email || '').toLowerCase();
-  if (!users.has(email) && !ADMIN_EMAILS.has(email)) return [null, `${email} 沒有使用權限`];
+  if (!users.has(email) && !ADMIN_EMAILS.has(email)) return [null, tmsg('{0} 沒有使用權限', [email])];
   return [email, null];
 }
 // 掛在 nginx 子路徑下時（X-Forwarded-Prefix: /agent-web），cookie 只限那個路徑，不外流到同網域的其他服務
@@ -2599,6 +2620,8 @@ function clientIp(req) { return (req.headers['x-real-ip'] || req.socket.remoteAd
 
 function send(res, code, body, headers = {}) {
   const isObj = typeof body === 'object' && !Buffer.isBuffer(body);
+  // 有參數的錯誤訊息（m()／err()）：文字照 zh-Hant 送，另帶 k／p 讓前端用自己的語言重組
+  if (isObj && body && body.error != null && typeof body.error === 'object') body = { ...body, ...kp(body.error), error: String(body.error) };
   res.writeHead(code, { 'Content-Type': isObj ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
     'Cache-Control': 'no-store', ...headers });
   res.end(isObj ? JSON.stringify(body) : body);
@@ -2630,11 +2653,38 @@ const DOC_EXT = new Set([
 const DOC_TYPE = { pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8',
   csv: 'text/csv; charset=utf-8', json: 'application/json; charset=utf-8', log: 'text/plain; charset=utf-8' };
 const human = (n) => n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// ★12-03 資安審查 H1：同事的 agent 工作目錄是他自己能改的，服務帳號在裡面讀寫時不能跟著 symlink 走，
+// 否則他放一個 symlink 指到 secrets.env／別人的對話紀錄，服務帳號就替他讀出來。做法：
+//   - 目錄／檔案一律用 O_NOFOLLOW 開，再用 /proc/self/fd/<fd> 看「實際開到的路徑」是否還在預期範圍內
+//     （開了才驗，沒有先 lstat 再開那種被偷換的空窗）；
+//   - runAs 的 agent：實際路徑必須在他自己的家目錄底下，而且不能落在服務帳號的家目錄或 DATA_DIR。
+const O = fs.constants;
+const realOf = fd => { try { return fs.readlinkSync(`/proc/self/fd/${fd}`); } catch { return null; } };
+const under = (p, base) => p === base || p.startsWith(base.endsWith('/') ? base : base + '/');
+const SELF_HOME = (() => { try { return fs.realpathSync(process.env.HOME || os.homedir()); } catch { return '/nonexistent'; } })();
+const DATA_REAL = (() => { try { return fs.realpathSync(DATA_DIR); } catch { return DATA_DIR; } })();
+// 開檔並驗證實際路徑：flags 是 fs.constants 的組合；within 給了就要求實際路徑在它底下；回 fd（呼叫端負責 close）
+function openChecked(file, flags, { within = null, dir = false } = {}) {
+  const fd = fs.openSync(file, flags | O.O_NOFOLLOW | O.O_NOCTTY | (dir ? O.O_DIRECTORY : 0));
+  try {
+    const real = realOf(fd); const st = fs.fstatSync(fd);
+    if (!real || (dir ? !st.isDirectory() : !st.isFile())) throw new Error('not a regular ' + (dir ? 'directory' : 'file'));
+    if (within && !under(real, within)) throw new Error('path escapes ' + within);
+    if (within && within !== SELF_HOME && (under(real, SELF_HOME) || under(real, DATA_REAL))) throw new Error('path points into service account data');
+    return fd;
+  } catch (e) { fs.closeSync(fd); throw e; }
+}
+// runAs 的 agent：他家目錄的真實路徑（讀寫都要在這底下）；服務帳號自己的 agent 不限
+function guardBase(a) {
+  if (!a.cfg.runAs) return null;
+  try { return fs.realpathSync(a.cfg.home || `/home/${a.cfg.runAs}`); } catch { return '/nonexistent'; }
+}
 function uploadDirFor(a) {
   const base = a.cfg.cwd || a.cfg.home || DATA_DIR;
   if (!a.cfg.remote) try {
     const dir = path.join(base, UPLOAD_DIR_NAME);
     fs.mkdirSync(dir, { recursive: true });
+    const fd = openChecked(dir, O.O_RDONLY, { within: guardBase(a), dir: true }); fs.closeSync(fd);
     return dir;
   } catch {}
   const alt = path.join(DATA_DIR, 'uploads', a.id);   // 別人的家目錄寫不進去時退到自己的 data/；筆電上的 agent 先放這裡，送出時再傳過去
@@ -2651,12 +2701,19 @@ function saveUpload(a, { name, mediaType, data }) {
   const cap = isImage ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
   const buf = Buffer.from(String(data || ''), 'base64');
   if (!buf.length) throw new Error('檔案是空的');
-  if (buf.length > cap) throw new Error(`檔案超過 ${Math.round(cap / 1024 / 1024)}MB`);
+  if (buf.length > cap) throw terr('檔案超過 {0}MB', [Math.round(cap / 1024 / 1024)]);
   const stamp = new Date(now() + 8 * 3600000).toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const safe = rawName.replace(/[^A-Za-z0-9._-]/g, '').replace(/^\.+/, '').replace(/\.[A-Za-z0-9]+$/, '').slice(0, 40);
   const file = `${stamp}-${Math.random().toString(36).slice(2, 7)}${safe ? '-' + safe : ''}.${ext}`;
   const full = path.join(uploadDirFor(a), file);
-  fs.writeFileSync(full, buf, { mode: 0o644 });
+  // O_EXCL：檔名若已被人放了 symlink 就直接失敗；寫完再驗一次實際落點，不對就刪掉
+  const fd = fs.openSync(full, O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW, 0o644);
+  try {
+    const real = realOf(fd), gb = guardBase(a);
+    if (gb && (!real || !under(real, gb) || under(real, SELF_HOME) || under(real, DATA_REAL))) throw new Error('upload path escapes user home');
+    fs.writeSync(fd, buf);
+  } catch (e) { fs.closeSync(fd); try { fs.unlinkSync(full); } catch {} throw e; }
+  fs.closeSync(fd);
   log(a.id, 'upload', file, `${Math.round(buf.length / 1024)}KB`, isImage ? 'image' : 'file');
   // 顯示用的名字保留原檔名（含中文）；實體檔名仍然是純 ASCII
   return { file, name: rawName.slice(0, 80) || file, mediaType: mediaType || '', bytes: buf.length, path: full, kind: isImage ? 'image' : 'file' };
@@ -2675,7 +2732,7 @@ function filesNote(a, files = []) {
     const full = fileAbsPath(a, f);
     return full ? `- ${f.name || path.basename(full)}（${human(f.bytes || fs.statSync(full).size)}）：${full}` : null;
   }).filter(Boolean);
-  return lines.length ? `\n\n（附檔，已經存在這台機器上，請直接讀這些路徑）\n${lines.join('\n')}` : '';
+  return lines.length ? tmsg('\n\n（附檔，已經存在這台機器上，請直接讀這些路徑）\n{0}', [lines.join('\n')]) : '';
 }
 // 存進對話紀錄的只有檔名等資訊，base64 不留；要送給 agent 時才回頭讀檔
 function imageAbsPath(a, im) {
@@ -2726,13 +2783,14 @@ function appVersion() {
   return versionCache.v;
 }
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function manifestFor(buf) {
+function manifestFor(buf, lang = 'zh-Hant') {
   try {
     const m = JSON.parse(buf.toString('utf8'));
     m.name = APP_NAME; m.short_name = APP_SHORT_NAME; m.background_color = ICON_BG;
+    m.lang = lang; if (m.description) m.description = tr(lang, m.description);
     const v = s => s.replace(/\?.*$/, '') + '?v=' + ICON_V;
     for (const i of m.icons || []) i.src = v(i.src);
-    for (const sc of m.shortcuts || []) for (const i of sc.icons || []) i.src = v(i.src);
+    for (const sc of m.shortcuts || []) { for (const i of sc.icons || []) i.src = v(i.src); for (const f of ['name', 'short_name', 'description']) if (sc[f]) sc[f] = tr(lang, sc[f]); }
     if (PUBLIC_URL !== '/') m.related_applications = [{ platform: 'webapp', url: PUBLIC_URL + 'manifest.webmanifest' }];
     else { delete m.related_applications; delete m.prefer_related_applications; }
     return Buffer.from(JSON.stringify(m));
@@ -2742,7 +2800,8 @@ const PWA_FILES = {
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8', 'no-cache'],
   '/sw.js': ['sw.js', 'application/javascript; charset=utf-8', 'no-cache, no-store, must-revalidate'],
   '/pwa-install.js': ['pwa-install.js', 'application/javascript; charset=utf-8', 'no-cache'],
-  '/dropdown.js': ['dropdown.js', 'application/javascript; charset=utf-8', 'no-cache'],      // 自己畫的下拉選單（12-02）
+  '/dropdown.js': ['dropdown.js', 'application/javascript; charset=utf-8', 'no-cache'],
+  '/i18n.js': ['i18n.js', 'application/javascript; charset=utf-8', 'no-cache'],      // 自己畫的下拉選單（12-02）
   '/icons/icon-192.png': [`icons/${ICON_SET}/icon-192.png`, 'image/png', 'public, max-age=86400'],
   '/icons/icon-512.png': [`icons/${ICON_SET}/icon-512.png`, 'image/png', 'public, max-age=86400'],
   '/icons/icon-512-maskable.png': [`icons/${ICON_SET}/icon-512-maskable.png`, 'image/png', 'public, max-age=86400'],
@@ -2766,14 +2825,16 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/share') {
       req.resume();
       return send(res, 200, '<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">'
-        + `<title>分享到 ${escHtml(APP_NAME)}</title><body style="font:16px/1.7 system-ui;padding:24px;max-width:36em;margin:auto">`
-        + '<h2>這次沒接到</h2><p>背景程式還沒裝好（通常是剛安裝或剛清過網站資料）。'
-        + `<b>先開一次 ${escHtml(APP_NAME)}</b>，等畫面出來再回去分享一次就會進來了。</p>`
-        + `<p><a href="./">開啟 ${escHtml(APP_NAME)}</a></p>`, { 'Content-Type': 'text/html; charset=utf-8' });
+        + tr(reqLang(req), '<title>分享到 {0}</title><body style="font:16px/1.7 system-ui;padding:24px;max-width:36em;margin:auto">', [escHtml(APP_NAME)])
+        + tr(reqLang(req), '<h2>這次沒接到</h2><p>背景程式還沒裝好（通常是剛安裝或剛清過網站資料）。')
+        + tr(reqLang(req), '<b>先開一次 {0}</b>，等畫面出來再回去分享一次就會進來了。</p>', [escHtml(APP_NAME)])
+        + tr(reqLang(req), '<p><a href="./">開啟 {0}</a></p>', [escHtml(APP_NAME)]), { 'Content-Type': 'text/html; charset=utf-8' });
     }
     if (req.method === 'GET' && STATIC[p]) {
-      const html = fs.readFileSync(path.join(ROOT, 'public', STATIC[p]), 'utf8')
-        .replaceAll('{{APP_NAME}}', escHtml(APP_NAME)).replaceAll('{{APP_SHORT}}', escHtml(APP_SHORT_NAME)).replaceAll('{{ICON_V}}', ICON_V).replaceAll('{{APP_VERSION}}', appVersion().version);
+      const lang = reqLang(req);
+      // 含 {{APP_NAME}} 這類樣板的字串要在 server 換（{{…}} 填進去之後前端就對不到字典 key 了）
+      const html = trTemplates(fs.readFileSync(path.join(ROOT, 'public', STATIC[p]), 'utf8'), lang)
+        .replaceAll('{{I18N}}', inlineScript(lang)).replaceAll('{{APP_NAME}}', escHtml(APP_NAME)).replaceAll('{{APP_SHORT}}', escHtml(APP_SHORT_NAME)).replaceAll('{{ICON_V}}', ICON_V).replaceAll('{{APP_VERSION}}', appVersion().version);
       return send(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; " +
           "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; " +
@@ -2787,7 +2848,7 @@ const server = http.createServer(async (req, res) => {
       const [file, type, cache] = PWA_FILES[p];
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
       let body = fs.readFileSync(path.join(ROOT, 'public', file));
-      if (file === 'manifest.webmanifest') body = manifestFor(body);
+      if (file === 'manifest.webmanifest') body = manifestFor(body, reqLang(req));
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
     // 金鑰查驗：只給本機服務（nginx 進來的一律 404）
@@ -2803,7 +2864,7 @@ const server = http.createServer(async (req, res) => {
       if (viaProxy(req) || !WEB_TOKEN || !h.startsWith('Bearer ') || !safeEq(h.slice(7), WEB_TOKEN)) return send(res, 404, 'not found');
       const body = await readBody(req, 16 * 1024);
       try { const k = keyStore.update(String(body.id || ''), body.patch || {}, 'local:' + (body.by || 'admin')); return send(res, 200, { apiKey: k }); }
-      catch (e) { return send(res, 400, { error: e.message }); }
+      catch (e) { return send(res, 400, { error: e.message, ...kp(e) }); }
     }
     if (req.method === 'POST' && p === '/keys/import') {
       const h = req.headers.authorization || '';
@@ -2845,7 +2906,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, 64 * 1024);
       const text = String(body.text || '').trim();
       if (!text) return send(res, 400, { error: 'text is required' });
-      if (text.length > INJECT_MAX_CHARS) return send(res, 413, { error: `text 超過 ${INJECT_MAX_CHARS} 字` });
+      if (text.length > INJECT_MAX_CHARS) return send(res, 413, { error: tmsg('text 超過 {0} 字', [INJECT_MAX_CHARS]) });
       const want = String(body.session || body.agent || v.agentId || '').trim();
       if (!want) return send(res, 400, { error: 'session is required（這把金鑰沒有綁定 agent）' });
       if (!canUse(owner, want) || agents.get(want).cfg.remote) return send(res, 404, { error: 'no such session' });   // 筆電上的 agent 不開放金鑰注入
@@ -2867,6 +2928,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/auth/google') {
       if (req.headers['x-agent-web'] !== '1') return send(res, 403, { error: 'missing header' });
       const ip = clientIp(req);
+      for (const [k, v] of loginFails) if (!v.some(t => now() - t < 600000)) loginFails.delete(k);   // 不讓這張表只增不減
       const fails = (loginFails.get(ip) || []).filter(t => now() - t < 600000);
       if (fails.length >= 10) return send(res, 429, { error: '嘗試太多次，10 分鐘後再試' });
       const body = await readBody(req, 16 * 1024);
@@ -2882,6 +2944,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, email }, { 'Set-Cookie': `${COOKIE}=${makeSession(email)}; HttpOnly; Secure; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=${SESSION_TTL}` });
     }
     if (req.method === 'POST' && p === '/api/logout') {
+      if (req.headers['x-agent-web'] !== '1') return send(res, 403, { error: 'missing header' });
       return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=0` });
     }
 
@@ -2917,6 +2980,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(`retry: 2000\n\n`);
       res.write(`data: ${JSON.stringify({ type: 'agents', agents: visibleAgents(user).map(x => x.meta()) })}\n\n`);
+      const mine = [...allClients].filter(([, k]) => k === (user.all ? ALL_KEY : user.email)).map(([r]) => r);
+      for (const old of mine.slice(0, Math.max(0, mine.length - 19))) { try { old.end(); } catch {} }   // 每帳號最多 20 條，舊的先斷
       allClients.set(res, user.all ? ALL_KEY : user.email);
       if (a) {
         res.write(`data: ${JSON.stringify({ type: 'snapshot', agent: a.meta(), items: a.items })}\n\n`);
@@ -2947,7 +3012,7 @@ const server = http.createServer(async (req, res) => {
         const ok = await directlySpeakable(text);
         if (ok) return send(res, 200, { direct: true, via: 'judge', ms: now() - t0 });
       }
-      const speaker = speakerFor(user);
+      const speaker = speakerFor(user, reqLang(req));
       if (!speaker) return send(res, 200, { speech: null, via: 'none' });
       // NDJSON 串流：{t:'delta',text} … {t:'done',speech,ms}；前端讀到完整的句子就先念
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
@@ -2959,7 +3024,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { log('speech rewrite', e.message); line({ t: 'error', error: e.message }); }
       return res.end();
     }
-    if (req.method === 'POST' && p === '/api/voice/warm') { speakerFor(user)?.warm(); return send(res, 200, { ok: true }); }
+    if (req.method === 'POST' && p === '/api/voice/warm') { speakerFor(user, reqLang(req))?.warm(); return send(res, 200, { ok: true }); }
 
     // 對話裡的附圖（自己的 agent 才看得到）
     const fm = p.match(/^\/api\/agents\/([A-Za-z0-9_-]+)\/file$/);
@@ -2971,12 +3036,15 @@ const server = http.createServer(async (req, res) => {
       const imgType = Object.entries(IMAGE_EXT).find(([, e]) => e === ext)?.[0];
       const ok = Boolean(imgType) || DOC_EXT.has(ext);
       const full = f && ok ? path.join(uploadDirFor(a), f) : null;
-      if (!full || !fs.existsSync(full)) return send(res, 404, { error: 'not found' });
+      let fd = null;
+      try { fd = full ? openChecked(full, O.O_RDONLY, { within: guardBase(a) }) : null; } catch { fd = null; }
+      if (fd == null) return send(res, 404, { error: 'not found' });
+      let data; try { data = fs.readFileSync(fd); } finally { fs.closeSync(fd); }
       // ★非圖片一律當附件下載：上傳的 HTML／SVG 若能在同源直接開，等於讓人在這個網域上跑腳本
       const head = { 'Content-Type': imgType || DOC_TYPE[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400' };
       if (!imgType) head['Content-Disposition'] = `attachment; filename="${f}"`;
       res.writeHead(200, head);
-      return res.end(fs.readFileSync(full));
+      return res.end(data);
     }
 
     // 訂閱用量（5 小時／每週）：選單打開時查，?fresh=1 不吃 60 秒快取
@@ -2992,7 +3060,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && sm) {
       const a = canUse(user, sm[1]) ? agents.get(sm[1]) : null;
       if (!a?.cfg.remote) return send(res, 404, { error: 'no such agent' });
-      if (!sessionEmail(req)) return send(res, 403, { error: `${a.who}只收 Google 登入的操作` });
+      if (!sessionEmail(req)) return send(res, 403, { error: tmsg('{0}只收 Google 登入的操作', [a.who]) });
       return send(res, 200, { sessions: await a.sessions() });
     }
 
@@ -3001,11 +3069,12 @@ const server = http.createServer(async (req, res) => {
       // 別的帳號的 agent 當作不存在
       const a = canUse(user, m[1]) ? agents.get(m[1]) : null;
       if (!a) return send(res, 404, { error: 'no such agent' });
+      a.lang = reqLang(req);   // 給 agent 的語音說明、口語改寫、推播都照這個語言
       // 筆電上的 agent 只收本人 Google 登入的操作：本機 Bearer（測試腳本、同台其他 agent 讀得到）一律不行
-      if (a.cfg.remote && !sessionEmail(req)) return send(res, 403, { error: `${a.who}只收 Google 登入的操作` });
+      if (a.cfg.remote && !sessionEmail(req)) return send(res, 403, { error: tmsg('{0}只收 Google 登入的操作', [a.who]) });
       // 太大的圖先用 Content-Length 擋掉，才回得了訊息（readBody 超量是直接砍連線）
       if (m[2] === 'upload' && Number(req.headers['content-length'] || 0) > MAX_FILE_BYTES * 1.4)
-        return send(res, 413, { error: `檔案太大（圖片上限 ${MAX_IMAGE_BYTES / 1024 / 1024}MB、文件上限 ${MAX_FILE_BYTES / 1024 / 1024}MB）` });
+        return send(res, 413, { error: tmsg('檔案太大（圖片上限 {0}MB、文件上限 {1}MB）', [MAX_IMAGE_BYTES / 1024 / 1024, MAX_FILE_BYTES / 1024 / 1024]) });
       const body = await readBody(req, m[2] === 'upload' ? MAX_FILE_BYTES * 1.4 + 64 * 1024 : undefined);
       switch (m[2]) {
         case 'send': {
@@ -3019,7 +3088,7 @@ const server = http.createServer(async (req, res) => {
           try {
             const { file, name, mediaType, bytes, kind } = saveUpload(a, body || {});
             return send(res, 200, { file, name, mediaType, bytes, kind });
-          } catch (e) { return send(res, 400, { error: e.message }); }
+          } catch (e) { return send(res, 400, { error: e.message, ...kp(e) }); }
         }
         case 'answer': await a.answer(body.qid, body.answers, !!body.skip); return send(res, 200, { ok: true });
         case 'interrupt': await a.interrupt?.(); return send(res, 200, { ok: true });
@@ -3031,7 +3100,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { error: 'not found' });
   } catch (e) {
     log('request error', req.method, p, e.message);
-    if (!res.headersSent) send(res, 400, { error: e.message });
+    if (!res.headersSent) send(res, 400, { error: e.message, ...kp(e) });
   }
 });
 

@@ -14,13 +14,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="{{APP_SHORT}}">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+{{I18N}}
+<script src="i18n.js"></script>
 <script src="dropdown.js"></script>
 <script type="module">
 // ★ 要在頁面很早期就掛上 beforeinstallprompt 的監聽
 import { pwaInstall } from './pwa-install.js';
 window.__pwa = pwaInstall({ onChange: () => window.renderInstall?.() });
 window.renderInstall?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(err => console.error('[pwa] sw 註冊失敗', err));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?lang=' + encodeURIComponent(window.I18N?.lang || 'zh-Hant')).catch(err => console.error('[pwa] sw 註冊失敗', err));
 </script>
 <style>
 :root {
@@ -125,6 +127,7 @@ main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .msg-text .chart-pending { color: var(--muted); font-size: 13px; }
 .msg-text .render-image { margin: 10px 0; }
 .msg-text .render-image a { display: inline-block; max-width: 100%; }
+.msg-text .image-load { font: inherit; font-size: 13px; padding: 6px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--tool-bg); color: var(--fg); cursor: pointer; }
 .msg-text .render-image img { display: block; max-width: min(100%, 720px); max-height: 560px; border: 1px solid var(--line); border-radius: 10px; object-fit: contain; background: var(--tool-bg); }
 .msg-text .render-image figcaption { margin-top: 4px; font-size: 12px; color: var(--muted); }
 /* 圖片點開仍留在已登入的 App 裡，避免新分頁少了認證 cookie 而只顯示 unauthorized。 */
@@ -438,6 +441,7 @@ select.chip { border-radius: 999px; padding: 3px 26px 3px 12px; font-size: 13px;
   <button data-act="notes" id="notesBtn">通知<span class="mv" id="notesVal"></span></button>
   <button data-act="ssh" id="sshBtn" hidden>SSH 金鑰</button>
   <button data-act="theme">外觀<span class="mv" id="themeVal"></span></button>
+  <button data-act="lang">語言<span class="mv" id="langVal"></span></button>
   <button data-act="tools" id="toolsBtn">執行細節<span class="mv" id="toolsVal"></span></button>
   <div class="install-box" id="installMenu"></div>
   <button data-act="admin" id="adminBtn" hidden>管理介面</button>
@@ -639,7 +643,7 @@ const $ = s => document.querySelector(s);
 { const lg = document.getElementById('appLogo');
   const fb = () => { if (lg && !lg.dataset.fb) { lg.dataset.fb = '1'; lg.src = 'icons/icon-192.png?v={{ICON_V}}'; } };
   if (lg) { lg.addEventListener('error', fb); if (lg.complete && !lg.naturalWidth) fb(); } }
-const STATUS_TEXT = { stopped: '待命（程序未啟動，送訊息時自動啟動）', starting: '啟動中…', idle: '閒置', working: '工作中…', waiting: '等你回答問題', error: '錯誤' };
+const STATUS_TEXT = { stopped: tt('待命（程序未啟動，送訊息時自動啟動）'), starting: tt('啟動中…'), idle: tt('閒置'), working: tt('工作中…'), waiting: tt('等你回答問題'), error: tt('錯誤') };
 let agents = [], current = null, items = [], status = 'stopped', detail = '', es = null, workStart = 0, userEmail = '', userHome = '', thinkLine = '';
 let showTools = false;              // 對話區要不要列出工具卡片（預設只顯示一顆「思考中」）
 try { showTools = localStorage.getItem('aw-tools') === '1'; } catch {}
@@ -657,7 +661,7 @@ async function api(path, body) {
   const j = await r.json().catch(() => ({}));
   // HTTP/2 沒有 reason phrase（statusText 永遠是空字串），非 JSON 的錯誤（例如 nginx 自己回的 413 HTML）
   // 不自己造句就會變成「送出失敗：」後面一片空白
-  if (!r.ok) throw new Error(j.error || (r.status === 413 ? '檔案太大，伺服器拒收' : `HTTP ${r.status}`));
+  if (!r.ok) throw new Error(j.k ? tt(j.k, j.p) : j.error ? tt(j.error) : (r.status === 413 ? tt('檔案太大，伺服器拒收') : tt('HTTP {0}', [r.status])));
   return j;
 }
 
@@ -674,7 +678,7 @@ function loadGis() {
   return gisLoading ||= new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
-    s.onload = resolve; s.onerror = () => { gisLoading = null; reject(new Error('載入 Google 登入失敗')); };
+    s.onload = resolve; s.onerror = () => { gisLoading = null; reject(new Error(tt('載入 Google 登入失敗'))); };
     document.head.appendChild(s);
   });
 }
@@ -694,9 +698,9 @@ async function onGoogleCred(resp) {
   try {
     const r = await fetch('api/auth/google', { method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Agent-Web': '1' }, body: JSON.stringify({ id_token: resp.credential }) });
-    if (!r.ok) { $('#loginErr').textContent = (await r.json().catch(() => ({}))).error || '登入失敗'; return; }
+    if (!r.ok) { $('#loginErr').textContent = (await r.json().catch(() => ({}))).error || tt('登入失敗'); return; }
     boot().then(voiceShortcut).then(consumeShare);
-  } catch { $('#loginErr').textContent = '連不上伺服器'; }
+  } catch { $('#loginErr').textContent = tt('連不上伺服器'); }
 }
 
 let tokenAvail = false, agentsAvail = false, sshAvail = false, canFull = false;
@@ -704,7 +708,7 @@ async function boot() {
   let viewer, email, home, admin, needsToken, needs, runAs, keyAdmin;
   try { ({ agents, viewer, email, home, admin, needsToken, needs, runAs, keyAdmin } = await api('api/agents')); } catch { return; }
   userEmail = email || ''; userHome = home || '';
-  $('#adminBtn').hidden = !(admin || viewer || keyAdmin); $('#adminBtn').textContent = admin ? '管理介面' : viewer ? '管理介面（唯讀）' : '金鑰管理';
+  $('#adminBtn').hidden = !(admin || viewer || keyAdmin); $('#adminBtn').textContent = admin ? tt('管理介面') : viewer ? tt('管理介面（唯讀）') : tt('金鑰管理');
   tokenAvail = !!(email && home && agents.some(a => a.provider === 'claude'));   // 設定對話框用它決定要不要給「訂閱登入」那一列
   $('#judgeBtn').hidden = false;         // 設定人人都能開；整台那半邊只有管理員改得動
   setTokenBanner(needsToken, needs || []);
@@ -739,7 +743,7 @@ function renderTabs() {
     b.className = 'tab' + (a.id === current ? ' active' : '') + (a.remote && !a.online ? ' offline' : '');
     b.innerHTML = `<span class="dot ${a.status}"></span>` + logoSvg(a);
     b.append(LOGOS[a.provider] ? nick(a) : a.name);
-    b.title = a.remote ? `${a.name} · ${a.online ? '在線' : '不在線'}` : `${a.name} · ${a.model || ''}`;
+    b.title = a.remote ? `${a.name} · ${a.online ? tt('在線') : tt('不在線')}` : `${a.name} · ${a.model || ''}`;
     b.setAttribute('aria-label', `${nick(a)} ${PRODUCT[a.provider] || a.provider}`);
     b.onclick = () => {
       if (a.id === current) return;
@@ -769,7 +773,7 @@ function connect() {
   es.onopen = () => { $('#conn').textContent = ''; checkUpdate(); };   // 斷線重連（常是伺服器重啟＝部署）後馬上查
   es.onerror = async () => {
     if (!navigator.onLine) { paintNet(); return; }   // 斷網的顯示交給 paintNet（講得更明確）
-    $('#conn').textContent = '連線中斷，重連中…';
+    $('#conn').textContent = tt('連線中斷，重連中…');
     try { await api('api/agents'); } catch {}
   };
   es.onmessage = e => handle(JSON.parse(e.data));
@@ -784,14 +788,14 @@ function handle(ev) {
       const last = items[items.length - 1];
       thinkLine = last && last.t === 'thinking' && !last.done ? thinkSummary(last.text) : '';
       for (const it of items) renderItem(it, false);
-      if (!items.length) $('#log').innerHTML = '<div class="empty">還沒有對話，送一則訊息開始。</div>';
-      setStatus(ev.agent.status, ev.agent.detail);
+      if (!items.length) $('#log').innerHTML = tt('<div class="empty">還沒有對話，送一則訊息開始。</div>');
+      setStatus(ev.agent.status, ev.agent.k ? tt(ev.agent.k, ev.agent.p) : tt(ev.agent.detail));
       updateMenuInfo(ev.agent);
       scrollBottom(true);
       voiceOnSnapshot();
       break;
     }
-    case 'status': setStatus(ev.status, ev.detail); voiceOnStatus(); break;
+    case 'status': setStatus(ev.status, ev.k ? tt(ev.k, ev.p) : tt(ev.detail)); voiceOnStatus(); break;
     case 'item': {
       items.push(ev.item);
       // 思考過程不放進對話區（不要把畫面捲掉），只在狀態列顯示一行
@@ -819,10 +823,10 @@ function handle(ev) {
 }
 
 // 12-02：這一項右邊有狀態字（#toolsVal），所以不能整個換掉 textContent，標題固定、狀態由 paintMenuAgent 寫
-function paintToolsBtn() { const v = $('#toolsVal'); if (v) { v.textContent = showTools ? '顯示中' : '隱藏'; v.className = 'mv' + (showTools ? ' on' : ''); } }
+function paintToolsBtn() { const v = $('#toolsVal'); if (v) { v.textContent = showTools ? tt('顯示中') : tt('隱藏'); v.className = 'mv' + (showTools ? ' on' : ''); } }
 
 function updateMenuInfo(a) {
-  $('#menuInfo').textContent = `${a.provider} · ${a.model || '預設模型'}\ncwd ${a.cwd}\nsession ${a.sessionId || '（尚未建立）'}${userEmail ? `\n登入 ${userEmail}${userHome ? `（家目錄 ${userHome}）` : ''}` : ''}`;
+  $('#menuInfo').textContent = `${a.provider} · ${a.model || tt('預設模型')}\ncwd ${a.cwd}\nsession ${a.sessionId || tt('（尚未建立）')}${userEmail ? tt('\n登入 {0}{1}', [userEmail, userHome ? tt('（家目錄 {0}）', [userHome]) : '']) : ''}`;
   $('#menuInfo').style.whiteSpace = 'pre-wrap';
 }
 
@@ -842,7 +846,7 @@ function thinkSummary(text) {
     const parts = src.replace(/\*\*/g, '').split(/(?<=[。！？.!?])\s*|\n+/).map(x => x.trim()).filter(Boolean);
     line = parts[parts.length - 1] || '';
   }
-  return line.trim() || '思考中…';
+  return line.trim() || tt('思考中…');
 }
 function paintStatus() {
   $('#sDot').className = 'dot ' + status;
@@ -861,15 +865,17 @@ function paintThinking() {
   if (showTools || !(status === 'working' || status === 'starting')) { pill?.remove(); return; }
   if (!pill) {
     pill = el('div', 'think-pill'); pill.id = 'thinkPill';
-    pill.append(el('span', 'spinner'), el('b', '思考中'));
+    pill.append(el('span', 'spinner'), el('b', tt('思考中')));
     log.append(pill); scrollBottom();
   } else if (log.lastElementChild !== pill) log.append(pill);   // 新訊息進來時保持在最後
 }
 setInterval(() => { if (status === 'working') paintStatus(); }, 1000);
 
 // ── 渲染 ──
+// 提問／核准卡片的問句：伺服器有帶 k／p 就用自己的語言重組，沒有就直接翻（agent 自己問的問題不在字典裡，原樣顯示）
+function qText(q) { return q.k ? tt(q.k, q.p) : tt(q.question); }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-function openImageViewer(src, alt = '圖片') {
+function openImageViewer(src, alt = tt('圖片')) {
   const d = $('#imageDlg');
   $('#imageView').src = src; $('#imageView').alt = alt;
   $('#imageCaption').textContent = alt;
@@ -881,7 +887,7 @@ $('#imageDlg').addEventListener('click', e => { if (e.target === $('#imageDlg'))
 // ── 對話框（一律用網頁形式，不用瀏覽器的 alert／confirm；維護者 2026-11-20）──
 // say(訊息) 只有一顆「知道了」；ask(訊息) 回 Promise<boolean>，Esc／點外面＝取消。
 let askPending = null;
-function webDialog({ msg, title = '', yes = '知道了', no = null, danger = false }) {
+function webDialog({ msg, title = '', yes = tt('知道了'), no = null, danger = false }) {
   const d = $('#askDlg');
   if (askPending) askPending(false);                 // 前一個還開著就讓它先收掉
   $('#askTitle').textContent = title; $('#askTitle').hidden = !title;
@@ -900,7 +906,7 @@ function webDialog({ msg, title = '', yes = '知道了', no = null, danger = fal
   });
 }
 const say = (msg, title = '') => webDialog({ msg, title });
-const ask = (msg, { yes = '確定', title = '', danger = false } = {}) => webDialog({ msg, title, yes, no: '取消', danger });
+const ask = (msg, { yes = tt('確定'), title = '', danger = false } = {}) => webDialog({ msg, title, yes, no: tt('取消'), danger });
 
 function renderItem(it, live) {
   const old = els.get(it.id);
@@ -916,8 +922,8 @@ function renderItem(it, live) {
         const box = el('div', 'imgs');
         for (const im of it.images) {
           const href = `api/agents/${current}/file?f=${encodeURIComponent(im.file)}`;
-          const a = document.createElement('a'); a.href = href; a.dataset.imagePreview = '1'; a.dataset.imageAlt = im.name || '附圖';
-          const img = new Image(); img.src = href; img.alt = im.name || '附圖'; img.loading = 'lazy';
+          const a = document.createElement('a'); a.href = href; a.dataset.imagePreview = '1'; a.dataset.imageAlt = im.name || tt('附圖');
+          const img = new Image(); img.src = href; img.alt = im.name || tt('附圖'); img.loading = 'lazy';
           a.append(img); box.append(a);
         }
         node.append(box);
@@ -946,7 +952,7 @@ function renderItem(it, live) {
       if (!it.done) s.append(el('span', 'spinner'));
       s.append(el('span', 'name', it.name), el('span', 'sum', it.summary || ''));
       node.append(s);
-      const detailText = [it.input && `輸入：\n${it.input}`, it.output && `輸出：\n${it.output}`].filter(Boolean).join('\n\n');
+      const detailText = [it.input && tt('輸入：\n{0}', [it.input]), it.output && tt('輸出：\n{0}', [it.output])].filter(Boolean).join('\n\n');
       if (detailText) node.append(el('pre', null, detailText));
       if (old && old.open) node.open = true;
       break;
@@ -954,14 +960,14 @@ function renderItem(it, live) {
     case 'question': node = renderQuestion(it); break;
     case 'turn': {
       const bits = [];
-      if (it.interrupted) bits.push('已中斷');
-      else if (!it.ok) bits.push('失敗：' + (it.error || ''));
-      else bits.push('完成');
+      if (it.interrupted) bits.push(tt('已中斷'));
+      else if (!it.ok) bits.push(tt('失敗：') + tt(it.error || ''));
+      else bits.push(tt('完成'));
       if (it.durationMs) bits.push(fmtDur(it.durationMs));
       node = el('div', 'turn' + (it.ok ? '' : ' bad'), bits.join(' · '));
       break;
     }
-    case 'notice': node = el('div', 'notice ' + (it.level || ''), it.text); break;
+    case 'notice': node = el('div', 'notice ' + (it.level || ''), it.k ? tt(it.k, it.p) : tt(it.text)); break;
     default: return;
   }
   node.dataset.id = it.id;
@@ -1016,9 +1022,9 @@ function paintTextual(it, text, final) {
   } else {
     const s = node.querySelector('summary');
     s.textContent = '';
-    if (!final) { s.append(el('span', 'spinner'), document.createTextNode(' 思考中…')); }
-    else { s.append(document.createTextNode('💭 思考過程')); if (node.open && it.done) node.open = false; }
-    node.querySelector('.body').textContent = text || (final ? '（沒有內容）' : '');
+    if (!final) { s.append(el('span', 'spinner'), document.createTextNode(tt(' 思考中…'))); }
+    else { s.append(document.createTextNode(tt('💭 思考過程'))); if (node.open && it.done) node.open = false; }
+    node.querySelector('.body').textContent = text || (final ? tt('（沒有內容）') : '');
     if (!final) { const b = node.querySelector('.body'); b.scrollTop = b.scrollHeight; }
   }
 }
@@ -1026,15 +1032,15 @@ function paintTextual(it, text, final) {
 // 核准卡片：要執行的內容整份列出，按鈕直接是允許／拒絕
 function renderApproval(it) {
   const card = el('div', 'q-card' + (it.answer ? ' answered' : ''));
-  card.append(el('span', 'q-head', '核准'), el('div', 'q-text', it.questions[0].question));
+  card.append(el('span', 'q-head', tt('核准')), el('div', 'q-text', qText(it.questions[0])));
   if (it.approval.reason) card.append(el('div', 'ap-why', it.approval.reason));
   card.append(el('pre', 'ap-body', it.approval.body));
-  if (it.answer) card.append(el('div', 'q-answer', it.answer.approve ? `已${it.answer.approve}` : `（${it.answer.note || '已失效'}）`));
+  if (it.answer) card.append(el('div', 'q-answer', it.answer.approve ? tt('已{0}', [it.answer.approve]) : `（${it.answer.note ? tt(it.answer.note) : tt('已失效')}）`));
   else {
     const act = el('div', 'q-actions');
-    const no = el('button', 'btn danger', '拒絕'), ok = el('button', 'btn primary', '允許'); no.type = ok.type = 'button';
+    const no = el('button', 'btn danger', tt('拒絕')), ok = el('button', 'btn primary', tt('允許')); no.type = ok.type = 'button';
     const go = v => { no.disabled = ok.disabled = true; submitAnswer(it, { approve: v }, false).finally(() => { no.disabled = ok.disabled = false; }); };
-    no.onclick = () => go('拒絕'); ok.onclick = () => go('允許');
+    no.onclick = () => go('拒絕'); ok.onclick = () => go('允許');   // 送回原文：伺服器用 === '允許' 判斷
     act.append(no, ok); card.append(act);
   }
   return card;
@@ -1044,12 +1050,12 @@ function renderQuestion(it) {
   const card = el('div', 'q-card' + (it.answer ? ' answered' : ''));
   // 再念一次（12-02 維護者：開車時常常沒聽清楚問題）：念題目與所有選項，不必等語音指令
   if (!it.answer) {
-    const rd = el('button', 'q-read', '🔊 再念一次'); rd.type = 'button';
+    const rd = el('button', 'q-read', tt('🔊 再念一次')); rd.type = 'button';
     rd.onclick = () => {
       V.readSeq++; stopSpeaking();
       const lines = it.questions.map((q, i) => {
         const o = (q.options || []).map((x, j) => `${j + 1}，${x.label}`).join('；');
-        return `${it.questions.length > 1 ? `第 ${i + 1} 題，` : ''}${q.question}${o ? `。選項：${o}` : ''}`;
+        return `${it.questions.length > 1 ? tt('第 {0} 題，', [i + 1]) : ''}${qText(q)}${o ? tt('。選項：{0}', [o]) : ''}`;
       });
       speak(lines.join('。') + '。');
     };
@@ -1059,29 +1065,29 @@ function renderQuestion(it) {
   it.questions.forEach((q, qi) => {
     const box = el('div', 'q-item');
     if (q.header) box.append(el('span', 'q-head', q.header));
-    box.append(el('div', 'q-text', q.question));
+    box.append(el('div', 'q-text', qText(q)));
     const name = `q-${it.id}-${qi}`;
     for (const o of q.options || []) {
       const lab = el('label', 'q-opt');
       const inp = el('input'); inp.type = q.multiSelect ? 'checkbox' : 'radio'; inp.name = name; inp.value = o.label; inp.disabled = !!it.answer;
-      const txt = el('div'); txt.append(el('div', null, o.label)); if (o.description) txt.append(el('div', 'd', o.description));
+      const txt = el('div'); txt.append(el('div', null, tt(o.label))); if (o.description) txt.append(el('div', 'd', o.description));
       lab.append(inp, txt); box.append(lab);
     }
     if (q.allowOther && !it.answer) {
       const other = el('input', 'q-other'); other.type = q.secret ? 'password' : 'text'; other.name = name + '-other';
-      other.placeholder = (q.options || []).length ? '或自己填答案…' : '輸入答案…';
+      other.placeholder = (q.options || []).length ? tt('或自己填答案…') : tt('輸入答案…');
       box.append(other);
     }
     if (it.answer) {
-      const a = it.answer.skipped ? `（已略過${it.answer.note ? '：' + it.answer.note : ''}）` : `你的回答：${it.answer[q.id] ?? ''}`;
+      const a = it.answer.skipped ? tt('（已略過{0}）', [it.answer.note ? '：' + tt(it.answer.note) : '']) : tt('你的回答：{0}', [it.answer[q.id] ?? '']);
       box.append(el('div', 'q-answer', a));
     }
     form.append(box);
   });
   if (!it.answer) {
     const act = el('div', 'q-actions');
-    const skip = el('button', 'btn', '略過'); skip.type = 'button';
-    const ok = el('button', 'btn primary', '送出回答'); ok.type = 'submit';
+    const skip = el('button', 'btn', tt('略過')); skip.type = 'button';
+    const ok = el('button', 'btn primary', tt('送出回答')); ok.type = 'submit';
     act.append(skip, ok); form.append(act);
     // 在語音模式選到答案就代表使用者要接話；立刻停掉題目／選項的朗讀，別等按「送出回答」。
     form.addEventListener('change', () => {
@@ -1101,7 +1107,7 @@ function renderQuestion(it) {
         answers[q.id] = q.multiSelect ? picked : (other || picked[0] || '');
       });
       const missing = it.questions.find(q => !answers[q.id] || (Array.isArray(answers[q.id]) && !answers[q.id].length));
-      if (missing) { say(`還沒回答：${missing.question}`); return; }
+      if (missing) { say(tt('還沒回答：{0}', [missing.question])); return; }
       submitAnswer(it, answers, false);
     };
   }
@@ -1112,7 +1118,7 @@ async function submitAnswer(it, answers, skip) {
   // 點按鈕、鍵盤送出或「略過」都是明確接話，不能讓舊的朗讀繼續。
   if (V.on) { V.readSeq++; V.preparing = false; V.rest = ''; stopSpeaking(); }
   try { await api(`api/agents/${current}/answer`, { qid: it.qid, answers, skip }); }
-  catch (e) { say('送出失敗：' + e.message); }
+  catch (e) { say(tt('送出失敗：') + e.message); }
 }
 
 // ── 迷你 Markdown（先跳脫 HTML 再轉換，不信任任何內容）──
@@ -1144,7 +1150,7 @@ function chartSpec(raw) {
 function chartFrame(spec, height, inner) {
   const unit = spec.unit ? `<span class="chart-unit">（${esc(spec.unit)}）</span>` : '';
   const title = spec.title ? `<div class="chart-title">${esc(spec.title)}${unit}</div>` : '';
-  return `<div class="chart">${title}<svg viewBox="0 0 ${CHART_W} ${height}" role="img" aria-label="${esc(spec.title || '圖表')}">${inner}</svg></div>`;
+  return `<div class="chart">${title}<svg viewBox="0 0 ${CHART_W} ${height}" role="img" aria-label="${esc(spec.title || tt('圖表'))}">${inner}</svg></div>`;
 }
 function barChartSVG(spec) {
   const rowH = 30, padY = 8, labelW = 116, valueW = 76, height = padY * 2 + spec.points.length * rowH;
@@ -1181,7 +1187,7 @@ function lineChartSVG(spec) {
   return chartFrame(spec, height, inner);
 }
 function renderChart(body, pending = false) {
-  if (pending) return '<div class="chart chart-pending">圖表繪製中…</div>';
+  if (pending) return tt('<div class="chart chart-pending">圖表繪製中…</div>');
   try { const spec = chartSpec(JSON.parse(body)); return spec ? (spec.type === 'line' ? lineChartSVG(spec) : barChartSVG(spec)) : ''; } catch { return ''; }
 }
 function imageSrc(value) {
@@ -1204,7 +1210,7 @@ function inline(s) {
   // 顯式圖片、一般 Markdown 連結、單獨貼出的圖片 URL 都內嵌；點圖仍可開原始連結。
   s = s.replace(/!\[([^\]\n]*)\]\((https:\/\/[^\s)]+|agent-file:[^\s)]+)\)/gi, (raw, alt, url) => imageToken(raw, alt, url));
   s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/gi, (raw, alt, url) => imageToken(raw, alt, url));
-  s = s.replace(/(^|[\s(])(https:\/\/[^\s<)]+\.(?:avif|gif|jpe?g|png|webp)(?:[?#][^\s<)]*)?)/gi, (raw, lead, url) => lead + imageToken(url, '圖片', url));
+  s = s.replace(/(^|[\s(])(https:\/\/[^\s<)]+\.(?:avif|gif|jpe?g|png|webp)(?:[?#][^\s<)]*)?)/gi, (raw, lead, url) => lead + imageToken(url, tt('圖片'), url));
   s = esc(s)
     .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
@@ -1212,7 +1218,12 @@ function inline(s) {
     .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
   s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
   return s.replace(/\u0001(\d+)\u0001/g, (_, i) => {
-    const im = images[+i], alt = esc(im.alt || '圖片'), src = esc(im.src);
+    const im = images[+i], alt = esc(im.alt || tt('圖片')), src = esc(im.src);
+    // ★12-03 資安審查 M2：站外圖片不自動載入（agent 若被讀到的網頁誘導，輸出的圖片網址會把對話內容帶去外站），點了才顯示
+    if (/^https:\/\//i.test(im.src) && !im.src.startsWith(location.origin + '/')) {
+      let host = ''; try { host = new URL(im.src).host; } catch {}
+      return `<figure class="render-image render-image-ext"><button type="button" class="image-load" data-image-src="${src}" data-image-alt="${alt}">${esc(tt('顯示站外圖片'))}（${esc(host)}）</button>${im.alt ? `<figcaption>${alt}</figcaption>` : ''}</figure>`;
+    }
     return `<figure class="render-image"><a href="${src}" data-image-preview="1" data-image-alt="${alt}"><img src="${src}" alt="${alt}" loading="lazy"></a>${im.alt ? `<figcaption>${alt}</figcaption>` : ''}</figure>`;
   });
 }
@@ -1297,7 +1308,7 @@ function renderShelf() {
   sh.hidden = !pending.length;
   for (const p of pending) {
     const chip = el('div', p.kind === 'file' ? 'chip doc' : 'chip');
-    const x = el('button', 'x', '×'); x.type = 'button'; x.title = '移除';
+    const x = el('button', 'x', '×'); x.type = 'button'; x.title = tt('移除');
     x.onclick = () => { if (p.url) URL.revokeObjectURL(p.url); pending = pending.filter(q => q !== p); renderShelf(); };
     if (p.kind === 'file') {                       // 文件：顯示檔名與大小，沒有縮圖
       const t = el('span', 'docname', p.name);
@@ -1324,7 +1335,7 @@ async function normalizeImg(file) {
     c.height = Math.max(1, Math.round(bmp.height * scale));
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
-    if (!blob) throw new Error('轉檔失敗');
+    if (!blob) throw new Error(tt('轉檔失敗'));
     if (blob.size <= UPLOAD_SAFE_BYTES) break;
     scale *= 0.75;
   }
@@ -1332,16 +1343,16 @@ async function normalizeImg(file) {
 }
 async function addImages(list) {     // 圖片與文件都走這裡
   for (const f of [...list]) {
-    if (pending.length >= MAX_IMGS) { say(`一次最多 ${MAX_IMGS} 個附件`); break; }
+    if (pending.length >= MAX_IMGS) { say(tt('一次最多 {0} 個附件', [MAX_IMGS])); break; }
     if (/^image\//.test(f.type)) {
       try {
         const n = await normalizeImg(f);
         pending.push({ id: ++seqImg, kind: 'image', blob: n.blob, type: n.type, name: n.name, url: URL.createObjectURL(n.blob) });
-      } catch { say(`這張圖讀不進來：${f.name || ''}`); }
+      } catch { say(tt('這張圖讀不進來：{0}', [f.name || ''])); }
       continue;
     }
-    if (f.size > MAX_DOC_BYTES) { say(`${f.name || '檔案'} 超過 32MB`); continue; }
-    pending.push({ id: ++seqImg, kind: 'file', blob: f, type: f.type || '', name: f.name || '檔案' });
+    if (f.size > MAX_DOC_BYTES) { say(tt('{0} 超過 32MB', [f.name || tt('檔案')])); continue; }
+    pending.push({ id: ++seqImg, kind: 'file', blob: f, type: f.type || '', name: f.name || tt('檔案') });
   }
   renderShelf();
 }
@@ -1378,7 +1389,7 @@ async function sendMsg() {
     await api(`api/agents/${current}/send`, { text, images, files });
     input.value = ''; autosize(); stick = true; clearImages();
     try { sessionStorage.removeItem('aw-draft-' + current); } catch {}
-  } catch (e) { if (e.message !== 'unauthorized') say('送出失敗：' + e.message); }
+  } catch (e) { if (e.message !== 'unauthorized') say(tt('送出失敗：') + e.message); }
   finally { $('#sendBtn').disabled = false; $('#attachBtn').disabled = false; input.focus(); }
 }
 $('#stopBtn').onclick = () => api(`api/agents/${current}/interrupt`, {}).catch(e => say(e.message));
@@ -1395,13 +1406,15 @@ function exitPick() {
 }
 function paintPick() {
   $('#pickbar').hidden = !picked.size;
-  $('#pickCount').textContent = `已選 ${picked.size} 則`;
+  $('#pickCount').textContent = tt('已選 {0} 則', [picked.size]);
 }
 let pressAt = 0, pressXY = null;
 $('#log').addEventListener('pointerdown', e => { pressAt = Date.now(); pressXY = [e.clientX, e.clientY]; });
 $('#log').addEventListener('click', e => {
   const imageLink = e.target.closest('a[data-image-preview]');
-  if (imageLink) { e.preventDefault(); openImageViewer(imageLink.href, imageLink.dataset.imageAlt || imageLink.querySelector('img')?.alt || '圖片'); return; }
+  const loadBtn = e.target.closest('button.image-load');
+  if (loadBtn) { const a = document.createElement('a'); a.href = loadBtn.dataset.imageSrc; a.dataset.imagePreview = '1'; a.dataset.imageAlt = loadBtn.dataset.imageAlt || ''; const img = new Image(); img.src = loadBtn.dataset.imageSrc; img.alt = a.dataset.imageAlt; img.loading = 'lazy'; a.append(img); loadBtn.replaceWith(a); return; }
+  if (imageLink) { e.preventDefault(); openImageViewer(imageLink.href, imageLink.dataset.imageAlt || imageLink.querySelector('img')?.alt || tt('圖片')); return; }
   const node = e.target.closest('#log > *');
   if (!node || !node.dataset.id) return;
   // 連結、按鈕、提問卡片的選項、工具卡片的展開列：照它們原本的行為
@@ -1424,8 +1437,8 @@ $('#pickAll').onclick = () => {
 };
 $('#pickCancel').onclick = () => { if (V.readFrom === 'pick') stopTextRead(); exitPick(); };
 $('#pickCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText(pickedMarkdown()); $('#pickCount').textContent = '已複製'; setTimeout(paintPick, 1200); }
-  catch { say('複製失敗，改用「分享」'); }
+  try { await navigator.clipboard.writeText(pickedMarkdown()); $('#pickCount').textContent = tt('已複製'); setTimeout(paintPick, 1200); }
+  catch { say(tt('複製失敗，改用「分享」')); }
 };
 // 分享（12-02 維護者：「下載改成分享，也就是可以轉傳到其他的應用程式，像 line」）
 // 手機用系統分享單（LINE、訊息、Gmail…都在裡面）；沒有 Web Share 的桌機退回原本的下載。
@@ -1436,13 +1449,13 @@ $('#pickShare').onclick = () => {
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
   const text = pickedMarkdown();
   if (navigator.share) {
-    navigator.share({ title: `${name} 對話（已選 ${picked.size} 則）`, text })
-      .then(() => { $('#pickCount').textContent = '已分享'; setTimeout(paintPick, 1200); })
-      .catch(e => { if (e?.name !== 'AbortError') say('分享失敗：' + (e?.message || e)); });
+    navigator.share({ title: tt('{0} 對話（已選 {1} 則）', [name, picked.size]), text })
+      .then(() => { $('#pickCount').textContent = tt('已分享'); setTimeout(paintPick, 1200); })
+      .catch(e => { if (e?.name !== 'AbortError') say(tt('分享失敗：') + (e?.message || e)); });
     return;
   }
   download(`${name}-${stamp}.md`, text);        // 桌機沒有系統分享單：照舊存成 .md
-  $('#pickCount').textContent = '這個瀏覽器不能分享，已下載檔案';
+  $('#pickCount').textContent = tt('這個瀏覽器不能分享，已下載檔案');
   setTimeout(paintPick, 2000);
 };
 function download(name, text) {
@@ -1459,20 +1472,20 @@ function pickedForSpeech() {
   const out = [];
   for (const it of items) {
     if (!picked.has(it.id)) continue;
-    if (it.t === 'user') out.push('我說：' + (it.text || ''));
-    else if (it.t === 'text') out.push(name + '說：' + (it.text || ''));
-    else if (it.t === 'tool') out.push('做了 ' + (it.name || '工具') + '：' + (it.summary || ''));
-    else if (it.t === 'question' && it.approval) out.push('核准：' + it.approval.tool);
-    else if (it.t === 'question') out.push('提問：' + (it.questions || []).map(q => q.question).join('；'));
-    else if (it.t === 'notice') out.push('通知：' + (it.text || ''));
-    else if (it.t === 'turn') out.push(it.interrupted ? '這一輪被中斷。' : it.ok ? '這一輪完成。' : '這一輪失敗：' + (it.error || ''));
+    if (it.t === 'user') out.push(tt('我說：') + (it.text || ''));
+    else if (it.t === 'text') out.push(name + tt('說：') + (it.text || ''));
+    else if (it.t === 'tool') out.push(tt('做了 ') + (it.name || tt('工具')) + '：' + (it.summary || ''));
+    else if (it.t === 'question' && it.approval) out.push(tt('核准：') + it.approval.tool);
+    else if (it.t === 'question') out.push(tt('提問：') + (it.questions || []).map(qText).join('；'));
+    else if (it.t === 'notice') out.push(tt('通知：') + (it.text || ''));
+    else if (it.t === 'turn') out.push(it.interrupted ? tt('這一輪被中斷。') : it.ok ? tt('這一輪完成。') : tt('這一輪失敗：') + tt(it.error || ''));
   }
   return out.join('\n\n').trim();
 }
 $('#pickSpeak').onclick = () => {
   if (V.textSpeaking) { stopTextRead(); return; }
   const t = pickedForSpeech();
-  if (!t) { say('這幾則沒有念得出來的文字'); return; }
+  if (!t) { say(tt('這幾則沒有念得出來的文字')); return; }
   startTextRead(t, 'pick');
 };
 
@@ -1483,16 +1496,16 @@ function pickedMarkdown() {
   for (const it of items) {
     if (!picked.has(it.id)) continue;
     const when = ft(it.ts);
-    if (it.t === 'user') out.push(`### 我　${when}\n\n${it.text || ''}${it.images?.length ? `\n\n（附圖：${it.images.map(i => i.name || i.file).join('、')}）` : ''}${it.files?.length ? `\n\n（附檔：${it.files.map(f => f.name || f.file).join('、')}）` : ''}`);
+    if (it.t === 'user') out.push(tt('### 我　{0}\n\n{1}{2}{3}', [when, it.text || '', it.images?.length ? tt('\n\n（附圖：{0}）', [it.images.map(i => i.name || i.file).join('、')]) : '', it.files?.length ? tt('\n\n（附檔：{0}）', [it.files.map(f => f.name || f.file).join('、')]) : '']));
     else if (it.t === 'text') out.push(`### ${name}　${when}\n\n${it.text || ''}`);
-    else if (it.t === 'tool') out.push(`### 工具　${when}\n\n\`${it.name}\` ${it.summary || ''}${it.output ? `\n\n\`\`\`\n${it.output}\n\`\`\`` : ''}`);
+    else if (it.t === 'tool') out.push(tt('### 工具　{0}\n\n`{1}` {2}{3}', [when, it.name, it.summary || '', it.output ? `\n\n\`\`\`\n${it.output}\n\`\`\`` : '']));
     else if (it.t === 'question') {
-      const qs = (it.questions || []).map(q => `- ${q.question}${it.answer ? `\n  - 回答：${it.answer[q.id] ?? (it.answer.skipped ? '（略過）' : '')}` : ''}`).join('\n');
-      out.push(`### 提問　${when}\n\n${qs}`);
-    } else if (it.t === 'turn') out.push(`### 回合結束　${when}\n\n${it.interrupted ? '已中斷' : it.ok ? '完成' : '失敗：' + (it.error || '')}`);
-    else if (it.t === 'notice') out.push(`### 通知　${when}\n\n${it.text || ''}`);
+      const qs = (it.questions || []).map(q => `- ${qText(q)}${it.answer ? tt('\n  - 回答：{0}', [it.answer[q.id] ?? (it.answer.skipped ? tt('（略過）') : '')]) : ''}`).join('\n');
+      out.push(tt('### 提問　{0}\n\n{1}', [when, qs]));
+    } else if (it.t === 'turn') out.push(tt('### 回合結束　{0}\n\n{1}', [when, it.interrupted ? tt('已中斷') : it.ok ? tt('完成') : tt('失敗：') + tt(it.error || '')]));
+    else if (it.t === 'notice') out.push(tt('### 通知　{0}\n\n{1}', [when, it.text || '']));
   }
-  return `# ${name} 對話節錄\n\n匯出時間：${ft(Date.now())}　共 ${picked.size} 則\n\n${out.join('\n\n---\n\n')}\n`;
+  return tt('# {0} 對話節錄\n\n匯出時間：{1}　共 {2} 則\n\n{3}\n', [name, ft(Date.now()), picked.size, out.join('\n\n---\n\n')]);
 }
 
 // ── 訂閱登入（依 provider 分流）：Claude Code → 官方 claude auth login（貼授權碼）；Codex → codex login --device-auth（網頁輸入一次性代碼，後端等它完成）。
@@ -1501,7 +1514,7 @@ const fmtTime = ts => new Date(ts).toLocaleString('zh-TW', { hour12: false, mont
 function setTokenBanner(show, needs) {
   $('#tokenBanner').hidden = !show;
   const names = (needs || []).map(p => p === 'codex' ? 'ChatGPT（Codex）' : 'Claude.ai');
-  $('#tokenBannerTxt').textContent = `尚未登入 ${names.join('、') || 'Claude.ai'}，你的 agent 沒辦法回覆。`;
+  $('#tokenBannerTxt').textContent = tt('尚未登入 {0}，你的 agent 沒辦法回覆。', [names.join('、') || 'Claude.ai']);
 }
 let tokenFocus = null, lastTokenSt = null;   // tokenFocus：只顯示目前 agent 用的那個服務（claude／codex）；要看另一個就切到那個 agent 的分頁（維護者 11-23：agent 相關設定只針對選定的 agent）
 function renderTokenSt(t) {
@@ -1511,17 +1524,17 @@ function renderTokenSt(t) {
   $('#secClaude').hidden = !pv.claude.agents.length || (tokenFocus === 'codex' && both);
   $('#secCodex').hidden = !pv.codex.agents.length || (tokenFocus === 'claude' && both);
   const names = ids => ids.map(id => { const a = agents.find(x => x.id === id); return a ? nick(a) : id; }).join('、');
-  $('#secClaudeWho').textContent = pv.claude.agents.length ? `（${names(pv.claude.agents)} 用）` : '';
-  $('#secCodexWho').textContent = pv.codex.agents.length ? `（${names(pv.codex.agents)} 用）` : '';
+  $('#secClaudeWho').textContent = pv.claude.agents.length ? tt('（{0} 用）', [names(pv.claude.agents)]) : '';
+  $('#secCodexWho').textContent = pv.codex.agents.length ? tt('（{0} 用）', [names(pv.codex.agents)]) : '';
   $('#tokenNone').hidden = Boolean(pv.claude.agents.length || pv.codex.agents.length);
   const st = $('#tokenSt');
-  if (pv.claude.login) { st.className = 'st ok'; st.textContent = '已登入 Claude.ai；使用可自動更新的官方登入憑證。'; }
-  else if (pv.claude.token) { st.className = 'st bad'; st.textContent = '偵測到舊版 setup-token；請重新登入以避免它覆蓋官方登入。'; }
-  else { st.className = 'st bad'; st.textContent = '尚未登入：Claude agent 沒辦法回覆。'; }
+  if (pv.claude.login) { st.className = 'st ok'; st.textContent = tt('已登入 Claude.ai；使用可自動更新的官方登入憑證。'); }
+  else if (pv.claude.token) { st.className = 'st bad'; st.textContent = tt('偵測到舊版 setup-token；請重新登入以避免它覆蓋官方登入。'); }
+  else { st.className = 'st bad'; st.textContent = tt('尚未登入：Claude agent 沒辦法回覆。'); }
   $('#tokenTest').hidden = !(pv.claude.token || pv.claude.login);
   const cs = $('#cdxSt');
-  if (pv.codex.login) { cs.className = 'st ok'; cs.textContent = '已登入 ChatGPT；Codex 用你自己的訂閱。'; }
-  else { cs.className = 'st bad'; cs.textContent = '尚未登入 ChatGPT：Codex agent 沒辦法回覆。'; }
+  if (pv.codex.login) { cs.className = 'st ok'; cs.textContent = tt('已登入 ChatGPT；Codex 用你自己的訂閱。'); }
+  else { cs.className = 'st bad'; cs.textContent = tt('尚未登入 ChatGPT：Codex agent 沒辦法回覆。'); }
   $('#cdxTest').hidden = !pv.codex.login;
   setTokenBanner(t.needsToken, t.needs || []);
 }
@@ -1535,11 +1548,11 @@ async function openToken() {
 }
 async function tokenTest(provider = 'claude') {
   const r = $(provider === 'codex' ? '#cdxRes' : '#tokenRes'); r.style.color = '';
-  r.textContent = provider === 'codex' ? '檢查 ChatGPT 登入狀態中…' : '測試中（用你的訂閱跑一次最小的請求，約 5～20 秒）…';
+  r.textContent = provider === 'codex' ? tt('檢查 ChatGPT 登入狀態中…') : tt('測試中（用你的訂閱跑一次最小的請求，約 5～20 秒）…');
   try {
     const t = await api('api/me/token/test', { provider });
-    if (t.ok) { r.style.color = 'var(--ok)'; r.textContent = provider === 'codex' ? `可以用 ✓ ${t.reply}（${(t.ms / 1000).toFixed(1)} 秒）` : `可以用 ✓ 回覆「${t.reply}」${t.model ? `（${t.model}，` : '（'}${(t.ms / 1000).toFixed(1)} 秒）`; }
-    else { r.style.color = 'var(--err)'; r.textContent = `不能用：${t.error}`; }
+    if (t.ok) { r.style.color = 'var(--ok)'; r.textContent = provider === 'codex' ? tt('可以用 ✓ {0}（{1} 秒）', [t.reply, (t.ms / 1000).toFixed(1)]) : (t.model ? tt('可以用 ✓ 回覆「{0}」（{1}，{2} 秒）', [t.reply, t.model, (t.ms / 1000).toFixed(1)]) : tt('可以用 ✓ 回覆「{0}」（{1} 秒）', [t.reply, (t.ms / 1000).toFixed(1)])); }
+    else { r.style.color = 'var(--err)'; r.textContent = tt('不能用：{0}', [t.error]); }
   } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; }
 }
 $('#tokenTest').onclick = () => tokenTest('claude');
@@ -1547,7 +1560,7 @@ $('#cdxTest').onclick = () => tokenTest('codex');
 $('#tokenClose').onclick = () => { if (!$('#authStep').hidden || !$('#cdxStep').hidden) { cdxPolling = false; api('api/me/token/auth/cancel', {}).catch(() => {}); } $('#tokenDlg').close(); };
 // Claude：伺服器以你的身分跑官方 claude auth login；完成後後端會清除舊 setup-token 並實測。
 $('#authStart').onclick = async () => {
-  const b = $('#authStart'), r = $('#tokenRes'); b.disabled = true; r.style.color = ''; r.textContent = '產生登入連結中…';
+  const b = $('#authStart'), r = $('#tokenRes'); b.disabled = true; r.style.color = ''; r.textContent = tt('產生登入連結中…');
   try {
     const { url } = await api('api/me/token/auth/start', { provider: 'claude' });
     $('#authLink').href = url; $('#authStep').hidden = false; $('#authCode').value = ''; r.textContent = '';
@@ -1566,47 +1579,47 @@ $('#authPaste').onclick = async () => {
   const r = $('#tokenRes'); r.style.color = '';
   try {
     const t = (await navigator.clipboard.readText()) || '';
-    if (!t.trim()) { r.textContent = '剪貼簿是空的：先到授權頁按「複製」'; return; }
+    if (!t.trim()) { r.textContent = tt('剪貼簿是空的：先到授權頁按「複製」'); return; }
     $('#authCode').value = normalizeAuthCode(t); $('#authCode').focus(); r.textContent = '';
-  } catch { r.textContent = '這個瀏覽器不讓網頁讀剪貼簿：請長按輸入框選「貼上」'; }
+  } catch { r.textContent = tt('這個瀏覽器不讓網頁讀剪貼簿：請長按輸入框選「貼上」'); }
 };
 $('#authCode').addEventListener('paste', () => setTimeout(() => { $('#authCode').value = normalizeAuthCode($('#authCode').value); }, 0));
 // 點連結的同時把 9 碼複製好：手機 App 開的新分頁會蓋住這裡，回不來看代碼（維護者 11-23）
-$('#cdxLink').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#cdxCode').textContent.trim().replace(/-/g, '')); const r = $('#cdxRes'); r.style.color = ''; r.textContent = '代碼已複製，到那頁第一格長按「貼上」。'; } catch {} });
+$('#cdxLink').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#cdxCode').textContent.trim().replace(/-/g, '')); const r = $('#cdxRes'); r.style.color = ''; r.textContent = tt('代碼已複製，到那頁第一格長按「貼上」。'); } catch {} });
 $('#cdxCopy').onclick = async () => {
   const b = $('#cdxCopy');
-  try { await navigator.clipboard.writeText($('#cdxCode').textContent.trim().replace(/-/g, '')); b.textContent = '已複製 ✓'; setTimeout(() => { b.textContent = '複製代碼'; }, 2000); }   // 網頁是 9 格、不收連字號
-  catch { $('#cdxRes').textContent = '複製失敗：請長按代碼選「複製」'; }
+  try { await navigator.clipboard.writeText($('#cdxCode').textContent.trim().replace(/-/g, '')); b.textContent = tt('已複製 ✓'); setTimeout(() => { b.textContent = tt('複製代碼'); }, 2000); }   // 網頁是 9 格、不收連字號
+  catch { $('#cdxRes').textContent = tt('複製失敗：請長按代碼選「複製」'); }
 };
 if (!navigator.clipboard) { $('#authPaste').hidden = true; $('#cdxCopy').hidden = true; }
 $('#authDone').onclick = async () => {
   const code = normalizeAuthCode($('#authCode').value), r = $('#tokenRes');
-  if (!code) { r.textContent = '先貼上授權頁的授權碼'; return; }
-  const b = $('#authDone'); b.disabled = true; r.style.color = ''; r.textContent = '登入並驗證中…';
+  if (!code) { r.textContent = tt('先貼上授權頁的授權碼'); return; }
+  const b = $('#authDone'); b.disabled = true; r.style.color = ''; r.textContent = tt('登入並驗證中…');
   try {
     renderTokenSt(await api('api/me/token/auth/code', { code }));
     $('#authStep').hidden = true; $('#authCode').value = '';
     await tokenTest('claude');
   } catch (e) {
-    r.style.color = 'var(--err)'; r.textContent = `${e.message}\n請再按一次「取得登入連結」。`;
+    r.style.color = 'var(--err)'; r.textContent = tt('{0}\n請再按一次「取得登入連結」。', [e.message]);
     $('#authStep').hidden = true;
   } finally { b.disabled = false; }
 };
 $('#authCode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#authDone').click(); } });
 // Codex：伺服器以你的身分跑 codex login --device-auth，拿到網址＋一次性代碼；你在網頁輸入後 CLI 自己結束，這裡輪詢 auth/wait 直到完成。
 $('#cdxStart').onclick = async () => {
-  const b = $('#cdxStart'), r = $('#cdxRes'); b.disabled = true; r.style.color = ''; r.textContent = '產生登入連結中…';
+  const b = $('#cdxStart'), r = $('#cdxRes'); b.disabled = true; r.style.color = ''; r.textContent = tt('產生登入連結中…');
   try {
     const { url, code, pushed } = await api('api/me/token/auth/start', { provider: 'codex' });
     $('#cdxLink').href = url; $('#cdxCode').textContent = code; $('#cdxStep').hidden = false;
-    r.style.color = ''; r.textContent = pushed ? '代碼也推了一則通知到你的手機，拉下通知列就看得到。' : '';
+    r.style.color = ''; r.textContent = pushed ? tt('代碼也推了一則通知到你的手機，拉下通知列就看得到。') : '';
     cdxPolling = true;
     while (cdxPolling) {
       const w = await api('api/me/token/auth/wait', { provider: 'codex' });
       if (!w.done) continue;
       cdxPolling = false; $('#cdxStep').hidden = true;
-      if (w.ok) { renderTokenSt(w.status); r.style.color = 'var(--ok)'; r.textContent = `登入完成 ✓ ${w.verified?.reply || ''}`; }
-      else { r.style.color = 'var(--err)'; r.textContent = `${w.error}\n請再按一次「取得登入連結」。`; }
+      if (w.ok) { renderTokenSt(w.status); r.style.color = 'var(--ok)'; r.textContent = tt('登入完成 ✓ {0}', [w.verified?.reply || '']); }
+      else { r.style.color = 'var(--err)'; r.textContent = tt('{0}\n請再按一次「取得登入連結」。', [w.error]); }
     }
   } catch (e) { if (cdxPolling || $('#tokenDlg').open) { r.style.color = 'var(--err)'; r.textContent = e.message; } cdxPolling = false; $('#cdxStep').hidden = true; }
   finally { b.disabled = false; }
@@ -1622,20 +1635,20 @@ function renderAgents(d) {
   const cur = agents.find(x => x.id === current); $('#agentsWho').textContent = cur ? `· ${nick(cur)}` : '';
   for (const a of agents) {
     if (a.id !== current) continue;   // 只針對目前選定的 agent（維護者 11-23）
-    if (!own.has(a.id)) { const n = document.createElement('div'); n.className = 'note'; n.textContent = `「${a.name}」不是你名下的 agent（共用），不能在這裡改。`; box.append(n); continue; }
+    if (!own.has(a.id)) { const n = document.createElement('div'); n.className = 'note'; n.textContent = tt('「{0}」不是你名下的 agent（共用），不能在這裡改。', [a.name]); box.append(n); continue; }
     const row = document.createElement('div'); row.className = 'arow';
-    const inp = document.createElement('input'); inp.type = 'text'; inp.value = a.name; inp.maxLength = 40; inp.setAttribute('aria-label', `${a.name} 的名稱`);
+    const inp = document.createElement('input'); inp.type = 'text'; inp.value = a.name; inp.maxLength = 40; inp.setAttribute('aria-label', tt('{0} 的名稱', [a.name]));
     const who = document.createElement('span'); who.className = 'who'; who.textContent = PRODUCT[a.provider] || a.provider;
-    const save = document.createElement('button'); save.type = 'button'; save.className = 'btn small'; save.textContent = '改名';
+    const save = document.createElement('button'); save.type = 'button'; save.className = 'btn small'; save.textContent = tt('改名');
     save.onclick = () => { const name = inp.value.trim(); if (name && name !== a.name) agentOp('rename', { id: a.id, name }); };
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
-    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small danger'; del.textContent = '刪除';
-    del.onclick = async () => { if (await ask(`確定刪除「${a.name}」？它的對話紀錄不會跟著刪，但畫面上就看不到了。`, { yes: '刪除', title: '刪除 agent', danger: true })) agentOp('delete', { id: a.id }); };
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small danger'; del.textContent = tt('刪除');
+    del.onclick = async () => { if (await ask(tt('確定刪除「{0}」？它的對話紀錄不會跟著刪，但畫面上就看不到了。', [a.name]), { yes: tt('刪除'), title: tt('刪除 agent'), danger: true })) agentOp('delete', { id: a.id }); };
     row.append(inp, who, save, del); box.append(row);
   }
-  if (!box.childNodes.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = own.size ? '先在上方選一個 agent 分頁。' : '你名下沒有 agent。'; box.append(n); }
+  if (!box.childNodes.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = own.size ? tt('先在上方選一個 agent 分頁。') : tt('你名下沒有 agent。'); box.append(n); }
   const full = Boolean(selfInfo && selfInfo.max != null && selfInfo.left <= 0);
-  $('#agQuota').textContent = !selfInfo ? '' : selfInfo.max == null ? '管理員不限數量。' : full ? `已達上限（每人 ${selfInfo.max} 個），要新增請先刪一個。` : `還可以新增 ${selfInfo.left} 個（每人最多 ${selfInfo.max} 個）。`;
+  $('#agQuota').textContent = !selfInfo ? '' : selfInfo.max == null ? tt('管理員不限數量。') : full ? tt('已達上限（每人 {0} 個），要新增請先刪一個。', [selfInfo.max]) : tt('還可以新增 {0} 個（每人最多 {1} 個）。', [selfInfo.left, selfInfo.max]);
   $('#agAdd').disabled = full;
 }
 async function openAgents() {
@@ -1644,7 +1657,7 @@ async function openAgents() {
   try { const d = await api('api/agents'); agents = d.agents; renderAgents(d); } catch (e) { $('#agentsRes').textContent = e.message; }
 }
 async function agentOp(act, body) {
-  const r = $('#agentsRes'); r.style.color = ''; r.textContent = { create: '新增中…', rename: '改名中…', delete: '刪除中…' }[act];
+  const r = $('#agentsRes'); r.style.color = ''; r.textContent = { create: tt('新增中…'), rename: tt('改名中…'), delete: tt('刪除中…') }[act];
   try {
     const d = await api(`api/me/agents/${act}`, body);
     agents = d.agents; renderTabs();
@@ -1652,7 +1665,7 @@ async function agentOp(act, body) {
     if (act === 'delete' && current === body.id && agents[0]) select(agents[0].id);
     renderAgents(d);                                                                     // 切換完再重繪，對話框才會顯示目前這個
     r.style.color = d.warning ? 'var(--err)' : 'var(--ok)';
-    r.textContent = d.warning || { create: '已新增 ✓', rename: '已改名 ✓', delete: '已刪除 ✓' }[act];
+    r.textContent = d.warning || { create: tt('已新增 ✓'), rename: tt('已改名 ✓'), delete: tt('已刪除 ✓') }[act];
   } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; }
 }
 $('#agAdd').onclick = () => agentOp('create', { provider: (document.querySelector('input[name=agProv]:checked') || {}).value || 'claude', name: $('#agName').value.trim() });
@@ -1666,19 +1679,19 @@ function renderSessions() {
   const pages = Math.max(1, Math.ceil(sess.length / SESS_N)); sessPage = Math.min(Math.max(0, sessPage), pages - 1);
   for (const x of sess.slice(sessPage * SESS_N, (sessPage + 1) * SESS_N)) {
     const b = el('button'); b.type = 'button';
-    b.append(el('span', 'st', x.title || x.id), el('span', 'sw', x.current ? '目前' : x.live ? '開著' : new Date(x.mtime).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })));
+    b.append(el('span', 'st', x.title || x.id), el('span', 'sw', x.current ? tt('目前') : x.live ? tt('開著') : new Date(x.mtime).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })));
     b.title = x.title; b.disabled = x.current || x.live;
     b.onclick = async () => {
-      if (!await ask(`接續「${x.title || x.id}」？`, { yes: '接續' })) return;
+      if (!await ask(tt('接續「{0}」？', [x.title || x.id]), { yes: tt('接續') })) return;
       try { await api(`api/agents/${current}/resume`, { sessionId: x.id }); $('#sessDlg').close(); } catch (e) { say(e.message); }
     };
     box.append(b);
   }
-  if (!sess.length) box.append(el('div', 'note', '沒有對話'));
+  if (!sess.length) box.append(el('div', 'note', tt('沒有對話')));
   $('#sessPg').textContent = `${sessPage + 1}／${pages}`; $('#sessPrev').disabled = sessPage <= 0; $('#sessNext').disabled = sessPage >= pages - 1;
 }
 async function openSessions() {
-  sess = []; sessPage = 0; $('#sessList').textContent = '讀取中…'; $('#sessPg').textContent = ''; $('#sessDlg').showModal();
+  sess = []; sessPage = 0; $('#sessList').textContent = tt('讀取中…'); $('#sessPg').textContent = ''; $('#sessDlg').showModal();
   try { sess = (await api(`api/agents/${current}/sessions`)).sessions; renderSessions(); } catch (e) { $('#sessList').textContent = e.message; }
 }
 $('#sessPrev').onclick = () => { sessPage--; renderSessions(); };
@@ -1692,47 +1705,47 @@ function renderSsh(s) {
   for (const id of ['#sshListTitle', '#sshKeys', '#sshAddBox']) $(id).hidden = false;
   for (const id of ['#sshAddBox', '#sshHelp', '#sshNote']) $(id).hidden = Boolean(s.readonly);   // 給同事的說明，服務帳號的唯讀畫面不需要
   const cmd = `ssh ${s.user}@${s.host}`;
-  $('#sshIntro').textContent = s.readonly ? `這是主機的服務帳號（${s.user}，有 sudo 權限），網頁上只能看；要新增或刪除，請在主機上直接改 ~/.ssh/authorized_keys。連線指令：`
-    : s.keys.length ? '用加過公鑰的那台電腦，開終端機輸入：' : '先把你電腦的 SSH 公鑰加進來，之後用這個指令連線：';
+  $('#sshIntro').textContent = s.readonly ? tt('這是主機的服務帳號（{0}，有 sudo 權限），網頁上只能看；要新增或刪除，請在主機上直接改 ~/.ssh/authorized_keys。連線指令：', [s.user])
+    : s.keys.length ? tt('用加過公鑰的那台電腦，開終端機輸入：') : tt('先把你電腦的 SSH 公鑰加進來，之後用這個指令連線：');
   $('#sshCmd').textContent = cmd; $('#sshCmdBox').hidden = false;
   const box = $('#sshKeys'); box.innerHTML = '';
-  if (!s.keys.length) { const d = document.createElement('div'); d.className = 'note'; d.textContent = '還沒有加任何公鑰'; box.append(d); }
+  if (!s.keys.length) { const d = document.createElement('div'); d.className = 'note'; d.textContent = tt('還沒有加任何公鑰'); box.append(d); }
   for (const k of s.keys) {
     const row = document.createElement('div'); row.className = 'key';
     const info = document.createElement('div'); info.className = 'kinfo';
-    const name = document.createElement('div'); name.className = 'kname'; name.textContent = k.comment || '（沒有註解）';
-    const fp = document.createElement('div'); fp.className = 'kfp'; fp.textContent = `${k.type.replace(/^ssh-/, '')} ${k.fp || ''}${k.options ? ' · 有限制條件（from=、command= 等）' : ''}${k.addedAt ? ` · ${fmtTime(k.addedAt)} 加入` : ''}`;
+    const name = document.createElement('div'); name.className = 'kname'; name.textContent = k.comment || tt('（沒有註解）');
+    const fp = document.createElement('div'); fp.className = 'kfp'; fp.textContent = `${k.type.replace(/^ssh-/, '')} ${k.fp || ''}${k.options ? tt(' · 有限制條件（from=、command= 等）') : ''}${k.addedAt ? tt(' · {0} 加入', [fmtTime(k.addedAt)]) : ''}`;
     info.append(name, fp);
-    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small'; del.textContent = '刪除';
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small'; del.textContent = tt('刪除');
     del.onclick = async () => {
-      if (!await ask(`刪除「${k.comment || k.fp}」？用這把金鑰的電腦就連不進來了。`, { yes: '刪除', danger: true })) return;
+      if (!await ask(tt('刪除「{0}」？用這把金鑰的電腦就連不進來了。', [k.comment || k.fp]), { yes: tt('刪除'), danger: true })) return;
       del.disabled = true;
       try { renderSsh(await api('api/me/ssh-keys/delete', { fp: k.fp })); } catch (e) { $('#sshRes').style.color = 'var(--err)'; $('#sshRes').textContent = e.message; del.disabled = false; }
     };
     row.append(info); if (!s.readonly) row.append(del); box.append(row);
   }
-  if (s.readonly) { $('#sshCount').textContent = `共 ${s.keys.length} 把`; return; }
-  if (s.foreign) { r.style.color = 'var(--err)'; r.textContent = '你的 authorized_keys 有網頁認不得的內容，暫時不能在這裡修改，請找管理員。'; }
+  if (s.readonly) { $('#sshCount').textContent = tt('共 {0} 把', [s.keys.length]); return; }
+  if (s.foreign) { r.style.color = 'var(--err)'; r.textContent = tt('你的 authorized_keys 有網頁認不得的內容，暫時不能在這裡修改，請找管理員。'); }
   const full = s.keys.length >= s.max;
-  $('#sshCount').textContent = full ? `已經 ${s.keys.length} 把（上限 ${s.max}），要加新的請先刪掉一把` : `已有 ${s.keys.length} 把，最多 ${s.max} 把`;
+  $('#sshCount').textContent = full ? tt('已經 {0} 把（上限 {1}），要加新的請先刪掉一把', [s.keys.length, s.max]) : tt('已有 {0} 把，最多 {1} 把', [s.keys.length, s.max]);
   $('#sshAdd').disabled = full || s.foreign; $('#sshKeyIn').disabled = full || s.foreign;
 }
 async function openSsh() {
-  $('#sshRes').textContent = ''; $('#sshKeyIn').value = ''; $('#sshIntro').textContent = '讀取中…'; $('#sshKeys').innerHTML = ''; $('#sshCmdBox').hidden = true;
+  $('#sshRes').textContent = ''; $('#sshKeyIn').value = ''; $('#sshIntro').textContent = tt('讀取中…'); $('#sshKeys').innerHTML = ''; $('#sshCmdBox').hidden = true;
   $('#sshDlg').showModal();
   try { renderSsh(await api('api/me/ssh-keys')); } catch (e) { $('#sshIntro').textContent = e.message; }
 }
 $('#sshAdd').onclick = async () => {
   const key = $('#sshKeyIn').value.trim(), r = $('#sshRes');
-  if (!key) { r.style.color = 'var(--err)'; r.textContent = '先貼上公鑰（.pub 檔的整行內容）'; return; }
-  const b = $('#sshAdd'); b.disabled = true; r.style.color = ''; r.textContent = '加入中…';
+  if (!key) { r.style.color = 'var(--err)'; r.textContent = tt('先貼上公鑰（.pub 檔的整行內容）'); return; }
+  const b = $('#sshAdd'); b.disabled = true; r.style.color = ''; r.textContent = tt('加入中…');
   try {
     renderSsh(await api('api/me/ssh-keys', { key }));
-    $('#sshKeyIn').value = ''; r.style.color = 'var(--ok)'; r.textContent = '已加入 ✓ 現在就可以用上面的指令連線';
+    $('#sshKeyIn').value = ''; r.style.color = 'var(--ok)'; r.textContent = tt('已加入 ✓ 現在就可以用上面的指令連線');
   } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; b.disabled = false; }
 };
 $('#sshCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('#sshCmd').textContent); $('#sshCopy').textContent = '已複製'; setTimeout(() => { $('#sshCopy').textContent = '複製'; }, 1500); }
+  try { await navigator.clipboard.writeText($('#sshCmd').textContent); $('#sshCopy').textContent = tt('已複製'); setTimeout(() => { $('#sshCopy').textContent = tt('複製'); }, 1500); }
   catch { getSelection().selectAllChildren($('#sshCmd')); }
 };
 $('#sshClose').onclick = () => $('#sshDlg').close();
@@ -1745,7 +1758,7 @@ function setUnread(on) {
   $('#menuBtn').classList.toggle('unread', on);
   // 12-02：選單那一項裡面有狀態字，不能整個換掉 innerHTML（會把 #notesVal 砍掉）
   $('#notesBtn').classList.toggle('has-unread', on);
-  const v = $('#notesVal'); if (v) { v.textContent = on ? '有未讀' : ''; v.className = 'mv' + (on ? ' warn' : ''); }
+  const v = $('#notesVal'); if (v) { v.textContent = on ? tt('有未讀') : ''; v.className = 'mv' + (on ? ' warn' : ''); }
 }
 async function refreshUnread() {
   try { const { notes } = await api('api/notifications?limit=1'); setUnread(!!notes[0] && notes[0].ts > seenTs()); } catch {}
@@ -1753,7 +1766,7 @@ async function refreshUnread() {
 const fmtNoteTime = ts => new Date(ts).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 function renderNotes(notes, hl) {
   const box = $('#notesList'); box.innerHTML = '';
-  if (!notes.length) { const d = document.createElement('div'); d.className = 'note'; d.textContent = '還沒有通知。'; box.append(d); return; }
+  if (!notes.length) { const d = document.createElement('div'); d.className = 'note'; d.textContent = tt('還沒有通知。'); box.append(d); return; }
   for (const n of notes) {
     const el = document.createElement('div'); el.className = 'note-item' + (n.id === hl ? ' hl' : ''); el.id = 'note-' + n.id;
     const t = document.createElement('div'); t.className = 'nt';
@@ -1762,8 +1775,8 @@ function renderNotes(notes, hl) {
     t.append(ti, tm);
     const b = document.createElement('div'); b.className = 'nb'; b.textContent = n.body;
     el.append(t, b);
-    if (n.source) { const s = document.createElement('div'); s.className = 'ns'; s.textContent = '來自 ' + n.source; el.append(s); }
-    if (n.url) { const a = document.createElement('a'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = '開啟連結 ↗'; a.className = 'ns'; el.append(a); }
+    if (n.source) { const s = document.createElement('div'); s.className = 'ns'; s.textContent = tt('來自 ') + n.source; el.append(s); }
+    if (n.url) { const a = document.createElement('a'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = tt('開啟連結 ↗'); a.className = 'ns'; el.append(a); }
     box.append(el);
   }
   if (hl) document.getElementById('note-' + hl)?.scrollIntoView({ block: 'nearest' });
@@ -1776,16 +1789,16 @@ async function renderPush() {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    st.textContent = ios && !standalone ? 'iPhone／iPad 要先用 Safari「分享 → 加入主畫面」，再從主畫面的圖示打開，才能收推播。' : '這個瀏覽器不支援推播通知。下面的清單一樣看得到。';
+    st.textContent = ios && !standalone ? tt('iPhone／iPad 要先用 Safari「分享 → 加入主畫面」，再從主畫面的圖示打開，才能收推播。') : tt('這個瀏覽器不支援推播通知。下面的清單一樣看得到。');
     return;
   }
-  if (Notification.permission === 'denied') { st.textContent = '這個瀏覽器擋掉了本站的通知權限，要到瀏覽器（或系統）設定裡把通知打開。'; return; }
+  if (Notification.permission === 'denied') { st.textContent = tt('這個瀏覽器擋掉了本站的通知權限，要到瀏覽器（或系統）設定裡把通知打開。'); return; }
   const sub = await pushSub().catch(() => null);
-  if (sub && Notification.permission === 'granted') { st.textContent = '✅ 這台裝置已開啟推播。'; off.hidden = test.hidden = false; }
-  else { st.textContent = '這台裝置還沒開啟推播：開了之後，週報、提醒等通知會直接跳出來，不用開著網頁。'; on.hidden = false; }
+  if (sub && Notification.permission === 'granted') { st.textContent = tt('✅ 這台裝置已開啟推播。'); off.hidden = test.hidden = false; }
+  else { st.textContent = tt('這台裝置還沒開啟推播：開了之後，週報、提醒等通知會直接跳出來，不用開著網頁。'); on.hidden = false; }
 }
 async function openNotes(hl) {
-  $('#pushRes').textContent = ''; $('#notesList').innerHTML = '<div class="note">讀取中…</div>';
+  $('#pushRes').textContent = ''; $('#notesList').innerHTML = tt('<div class="note">讀取中…</div>');
   if (!$('#notesDlg').open) $('#notesDlg').showModal();
   renderPush();
   try {
@@ -1795,9 +1808,9 @@ async function openNotes(hl) {
   if (/^#notes/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 }
 $('#pushOn').onclick = async () => {
-  const r = $('#pushRes'); r.textContent = '設定中…';
+  const r = $('#pushRes'); r.textContent = tt('設定中…');
   try {
-    if (await Notification.requestPermission() !== 'granted') { r.textContent = '沒有允許通知。'; return renderPush(); }
+    if (await Notification.requestPermission() !== 'granted') { r.textContent = tt('沒有允許通知。'); return renderPush(); }
     const { publicKey } = await api('api/push');
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
@@ -1805,8 +1818,8 @@ $('#pushOn').onclick = async () => {
     if (sub && sub.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== publicKey) { await sub.unsubscribe(); sub = null; }
     sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
     const j = await api('api/push/subscribe', { subscription: sub.toJSON() });
-    r.textContent = `已開啟 ✓（你的帳號共 ${j.devices} 台裝置會收到）`;
-  } catch (e) { r.textContent = '開啟失敗：' + e.message; }
+    r.textContent = tt('已開啟 ✓（你的帳號共 {0} 台裝置會收到）', [j.devices]);
+  } catch (e) { r.textContent = tt('開啟失敗：') + e.message; }
   renderPush();
 };
 $('#pushOff').onclick = async () => {
@@ -1814,14 +1827,14 @@ $('#pushOff').onclick = async () => {
   try {
     const sub = await pushSub();
     if (sub) { await api('api/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
-    r.textContent = '這台裝置已關閉推播（清單照樣看得到）。';
-  } catch (e) { r.textContent = '關閉失敗：' + e.message; }
+    r.textContent = tt('這台裝置已關閉推播（清單照樣看得到）。');
+  } catch (e) { r.textContent = tt('關閉失敗：') + e.message; }
   renderPush();
 };
 $('#pushTest').onclick = async () => {
-  const r = $('#pushRes'); r.textContent = '送出中…';
-  try { const j = await api('api/push/test', {}); r.textContent = `已送到 ${j.sent}／${j.devices} 台裝置${j.failed ? `，${j.failed} 台失敗` : ''}。`; }
-  catch (e) { r.textContent = '送出失敗：' + e.message; }
+  const r = $('#pushRes'); r.textContent = tt('送出中…');
+  try { const j = await api('api/push/test', {}); r.textContent = tt('已送到 {0}／{1} 台裝置{2}。', [j.sent, j.devices, j.failed ? tt('，{0} 台失敗', [j.failed]) : '']); }
+  catch (e) { r.textContent = tt('送出失敗：') + e.message; }
 };
 $('#notesClose').onclick = () => $('#notesDlg').close();
 let toastTimer = null;
@@ -1837,31 +1850,32 @@ navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type ===
 
 // ── 選單 ──
 // 右上選單裡跟 agent 有關的項目（重新啟動、開新對話、我的 agent、訂閱token）都以目前選定的 agent 為對象，選單上標出是哪一個（維護者 11-23）
-const PERM_TEXT = { ask: '每次問我', full: '全開不問', inherit: '跟著整台' };
+const PERM_TEXT = { ask: tt('每次問我'), full: tt('全開不問'), inherit: tt('跟著整台') };
 let hostPerm = 'ask', judgeInfo = null;
 function paintMenuAgent() {
   const a = agents.find(x => x.id === current);
   $('#sessBtn').hidden = !a?.remote;
   const lab = $('#menuAgentLabel');
-  if (lab) lab.textContent = a ? `${nick(a)}（${PRODUCT[a.provider] || a.provider}${a.model ? ' · ' + a.model : ''}）` : '目前沒有選定 agent';
+  if (lab) lab.textContent = a ? `${nick(a)}（${PRODUCT[a.provider] || a.provider}${a.model ? ' · ' + a.model : ''}）` : tt('目前沒有選定 agent');
   // 執行權限：直接顯示目前值，點一下循環切換（每次問我 → 全開 → 跟著整台），不用再開一層
   const own = a?.permission || 'inherit', eff = a?.effectivePermission || hostPerm;
   const pv = $('#permVal');
-  pv.textContent = own === 'inherit' ? `跟著整台（${PERM_TEXT[eff]}）` : PERM_TEXT[own];
+  pv.textContent = own === 'inherit' ? tt('跟著整台（{0}）', [PERM_TEXT[eff]]) : PERM_TEXT[own];
   pv.className = 'mv' + (eff === 'full' ? ' warn' : ' on');
-  $('#permBtn').title = '點一下切換：每次問我 → 全開不問 → 跟著整台設定（下次啟動這個 agent 生效）';
+  $('#permBtn').title = tt('點一下切換：每次問我 → 全開不問 → 跟著整台設定（下次啟動這個 agent 生效）');
   $('#tokenBtn').hidden = !tokenAvail;
   $('#agentsBtn').hidden = !agentsAvail;
   $('#sshBtn').hidden = !sshAvail;
   $('#judgeBtn').hidden = $('#adminBtn').hidden;        // 整台的設定只有管理員
   const jv = $('#judgeVal');
-  jv.textContent = judgeInfo ? (judgeInfo.on ? judgeInfo.model : '未啟用') : '…';
+  jv.textContent = judgeInfo ? (judgeInfo.on ? judgeInfo.model : tt('未啟用')) : '…';
   jv.className = 'mv' + (judgeInfo?.on ? ' on' : '');
   const dark = (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
-  $('#themeVal').textContent = dark ? '深色' : '淺色';
+  $('#themeVal').textContent = dark ? tt('深色') : tt('淺色');
+  $('#langVal').textContent = I18N.names[I18N.lang] || I18N.lang;
   paintToolsBtn();
   const nu = $('#notesBtn').classList.contains('has-unread');
-  $('#notesVal').textContent = nu ? '有未讀' : '';
+  $('#notesVal').textContent = nu ? tt('有未讀') : '';
   $('#notesVal').className = 'mv' + (nu ? ' warn' : '');
   if (tokenAvail) $('#tokenVal').textContent = '';
 }
@@ -1881,27 +1895,27 @@ async function cyclePerm() {
   } catch (e) { say(e.message); }
 }
 // 訂閱用量（12-02 維護者）：選單打開時查目前 agent 的 5 小時／每週額度（後端 60 秒快取），點那兩行強制重查
-const USAGE_ROWS = [['u5', 'five', '5 小時'], ['u7', 'week', '本週']];
+const USAGE_ROWS = [['u5', 'five', tt('5 小時')], ['u7', 'week', tt('本週')]];
 let usageSeq = 0;
 async function loadUsage(fresh) {
   const a = agents.find(x => x.id === current), seq = ++usageSeq;
   for (const [k] of USAGE_ROWS) $(`#${k}Row`).hidden = !a;
   if (!a) return;
-  for (const [k] of USAGE_ROWS) { $(`#${k}Val`).textContent = '查詢中…'; $(`#${k}Val`).className = 'mv'; }
+  for (const [k] of USAGE_ROWS) { $(`#${k}Val`).textContent = tt('查詢中…'); $(`#${k}Val`).className = 'mv'; }
   let d; try { d = await api(`api/agents/${encodeURIComponent(a.id)}/usage${fresh ? '?fresh=1' : ''}`); } catch (e) { d = { error: e.message }; }
   if (seq !== usageSeq) return;                    // 查的途中換了 agent 或又按了一次
   for (const [k, f, label] of USAGE_ROWS) {
     const w = d?.[f], v = $(`#${k}Val`), bar = $(`#${k}Bar`), row = $(`#${k}Row`);
     if (!w) {
-      v.textContent = '查不到'; bar.style.width = '0'; bar.className = '';
-      row.title = (d?.unsupported || d?.error || `沒有${label}的額度資料`) + '（點一下重新查詢）';
+      v.textContent = tt('查不到'); bar.style.width = '0'; bar.className = '';
+      row.title = (d?.unsupported || d?.error || tt('沒有{0}的額度資料', [label])) + tt('（點一下重新查詢）');
       continue;
     }
     const pct = Math.max(0, Math.min(100, Math.round(w.pct)));
     v.textContent = `${pct}%${w.resets ? ' · ' + w.resets : ''}`;
     v.className = 'mv' + (pct >= 90 ? ' warn' : '');
     bar.style.width = pct + '%'; bar.className = pct >= 90 ? 'full' : pct >= 75 ? 'hi' : '';
-    row.title = `${label}額度已用 ${pct}%${w.resets ? `，${w.resets} 重設` : ''}（點一下重新查詢）`;
+    row.title = tt('{0}額度已用 {1}%{2}（點一下重新查詢）', [label, pct, w.resets ? tt('，{0} 重設', [w.resets]) : '']);
   }
 }
 $('#menuBtn').onclick = e => { e.stopPropagation(); paintMenuAgent(); $('#menu').hidden = !$('#menu').hidden; if (!$('#menu').hidden) { loadHostInfo(); loadUsage(false); } };
@@ -1909,6 +1923,7 @@ document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) $(
 async function menuAct(act) {
   const name = agents.find(a => a.id === current)?.name;
   if (act === 'perm') { await cyclePerm(); return; }
+  if (act === 'lang') { const L = I18N.supported; I18N.set(L[(L.indexOf(I18N.lang) + 1) % L.length]); return; }   // 點一下換下一種語言（寫 cookie 後重新整理）
   if (act === 'theme') {
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     const cur = document.documentElement.dataset.theme || (dark ? 'dark' : 'light');
@@ -1938,8 +1953,8 @@ async function menuAct(act) {
     showLogin();
     return;
   }
-  if (act === 'restart' && !await ask(`重新啟動「${name}」的程序？對話記憶會保留。`, { yes: '重新啟動' })) return;
-  if (act === 'new' && !await ask(`「${name}」開新對話？畫面紀錄會清空，agent 不會記得之前的內容。`, { yes: '開新對話', danger: true })) return;
+  if (act === 'restart' && !await ask(tt('重新啟動「{0}」的程序？對話記憶會保留。', [name]), { yes: tt('重新啟動') })) return;
+  if (act === 'new' && !await ask(tt('「{0}」開新對話？畫面紀錄會清空，agent 不會記得之前的內容。', [name]), { yes: tt('開新對話'), danger: true })) return;
   try { await api(`api/agents/${current}/${act}`, {}); } catch (err) { say(err.message); }
 }
 $('#menu').addEventListener('click', e => {
@@ -1989,14 +2004,14 @@ function beep(kind) {
 function toSpeech(src) {
   let out = [], inFence = false, inTable = false;
   for (let line of String(src || '').split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) { if (!inFence) out.push('（程式碼略過）'); inFence = !inFence; continue; }
+    if (/^\s*(```|~~~)/.test(line)) { if (!inFence) out.push(tt('（程式碼略過）')); inFence = !inFence; continue; }
     if (inFence) continue;
-    if (/^\s*\|.*\|\s*$/.test(line)) { if (!inTable) out.push('（表格略過）'); inTable = true; continue; }
+    if (/^\s*\|.*\|\s*$/.test(line)) { if (!inTable) out.push(tt('（表格略過）')); inTable = true; continue; }
     inTable = false;
-    line = line.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1').replace(/https?:\/\/\S+/g, '（網址）')
+    line = line.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1').replace(/https?:\/\/\S+/g, tt('（網址）'))
       .replace(/`([^`]+)`/g, '$1').replace(/\*\*|__|~~/g, '').replace(/(^|\s)\*(\S)/g, '$1$2')
       .replace(/^\s*#{1,6}\s+/, '').replace(/^\s*>\s?/, '').replace(/^\s*[-*•]\s+/, '').replace(/^\s*(\d+)[.)]\s+/, '$1，')
-      .replace(/[→⇒]/g, '到').replace(/^\s*(-{3,}|\*{3,})\s*$/, '').trim();
+      .replace(/[→⇒]/g, tt('到')).replace(/^\s*(-{3,}|\*{3,})\s*$/, '').trim();
     if (line) out.push(/[。！？!?：:；;，,]$/.test(line) ? line : line + '。');
   }
   return out.join('').replace(/\s+/g, ' ').trim();
@@ -2071,11 +2086,11 @@ function mergeOverlap(a, b) {
 }
 // 瀏覽器辨識的錯誤碼 → 看得懂的話（Web Speech API SpeechRecognitionErrorEvent）
 const REC_ERR = {
-  network: '網路不穩，語音辨識連不上（它要連網才能辨識）',
-  'audio-capture': '抓不到麥克風，可能被導航或通話佔用',
-  aborted: '辨識被中斷了',
-  'language-not-supported': '這個瀏覽器不支援中文辨識',
-  'bad-grammar': '辨識設定有問題',
+  network: tt('網路不穩，語音辨識連不上（它要連網才能辨識）'),
+  'audio-capture': tt('抓不到麥克風，可能被導航或通話佔用'),
+  aborted: tt('辨識被中斷了'),
+  'language-not-supported': tt('這個瀏覽器不支援中文辨識'),
+  'bad-grammar': tt('辨識設定有問題'),
 };
 // 語音與打字共用同一個輸入框；錯誤也留在那裡，讓使用者能直接改字送出。
 function showHeardErr(msg) {
@@ -2123,7 +2138,7 @@ async function startRec() {
   }
   if (!V.ptt) return;
   dropRec(); V.ptt = false; beep('err');
-  showHeardErr('麥克風被佔用了。檢查是不是還有另一個分頁開著 agent-web，或導航、通話正在用麥克風');
+  showHeardErr(tt('麥克風被佔用了。檢查是不是還有另一個分頁開著 agent-web，或導航、通話正在用麥克風'));
   paintVoice();
 }
 
@@ -2149,7 +2164,7 @@ function ensureRec() {
     const code = e.error || 'unknown';
     if (code === 'not-allowed' || code === 'service-not-allowed') {
       V.permDenied = true; V.ptt = false; beep('err');
-      showHeardErr('請在瀏覽器設定允許麥克風，再按住圓圈說話。');
+      showHeardErr(tt('請在瀏覽器設定允許麥克風，再按住圓圈說話。'));
       return;
     }
     if (code === 'no-speech') return;            // finishPtt 已經會說「沒聽到」
@@ -2158,7 +2173,7 @@ function ensureRec() {
     V.recFailed = true;                          // 只擋「自動接著聽」；手指放開時照樣走 finishPtt 收尾
     if (code === 'aborted' || code === 'audio-capture') setTimeout(() => { if (!V.ptt) dropRec(); }, 0);   // 壞掉的辨識器別留著卡下一次
     beep('err');
-    showHeardErr((REC_ERR[code] || ('辨識失敗（' + code + '）')) + (V.netFails >= 2 || !navigator.onLine ? '；先用打字比較快' : ''));
+    showHeardErr((REC_ERR[code] || (tt('辨識失敗（') + code + '）')) + (V.netFails >= 2 || !navigator.onLine ? tt('；先用打字比較快') : ''));
     paintVoice();
   };
   r.onend = () => {
@@ -2189,7 +2204,7 @@ function pttDown(e) {
   V.ptt = true; V.pttStart = Date.now();
   V.pttText = ''; V.heardFinal = ''; V.interim = ''; V.aborted = false; V.recFailed = false;
   clearHeardErr();
-  setComposerText(navigator.onLine ? '' : '網路斷線中，辨識可能收不到——講完若沒出字請改用打字');
+  setComposerText(navigator.onLine ? '' : tt('網路斷線中，辨識可能收不到——講完若沒出字請改用打字'));
   beep('listen');
   startRec();
   paintVoice();
@@ -2218,7 +2233,7 @@ function finishPtt() {
   // 文字模式按住說話＝語音輸入：字進輸入框、照一般送出（不朗讀回覆、不吃「繼續」這類語音指令）；
   // 語音模式才走 onUtterance（語音指令＋朗讀回覆）。
   if (text) { clearHeardErr(); if (V.pttVoiceMode) onUtterance(text); else { setComposerText(text); sendMsg(); } }
-  else if (V.pttHeldMs > 400 && !V.permDenied && !V.errShown) { beep('err'); setComposerText('沒聽到，再按住說一次', true); }
+  else if (V.pttHeldMs > 400 && !V.permDenied && !V.errShown) { beep('err'); setComposerText(tt('沒聽到，再按住說一次'), true); }
   // 按著的時候延後的朗讀，放開後才念（onUtterance 已先把過時的回覆作廢）
   const ws = V.pttWaiters.splice(0); ws.forEach(f => f());
 }
@@ -2228,9 +2243,9 @@ function voiceLogAdd(kind, text, ask = '') {
   text = String(text || '').trim();
   if (!text) return;
   const row = el('article', 'v-entry ' + kind);
-  const head = el('div', 'v-entry-head', kind === 'user' ? '你說' : '回應');
+  const head = el('div', 'v-entry-head', kind === 'user' ? tt('你說') : tt('回應'));
   if (kind === 'reply' || kind === 'user') {
-    const replay = el('button', 'v-read', '🔊 朗讀'); replay.type = 'button';
+    const replay = el('button', 'v-read', tt('🔊 朗讀')); replay.type = 'button';
     replay.onclick = () => { V.readSeq++; V.preparing = false; stopSpeaking(); readSummary(text, ask, 'voice'); };
     head.append(replay);
   }
@@ -2252,7 +2267,7 @@ function renderVoiceLog() {
 const norm = s => String(s || '').replace(/[\s，。！？、,.!?；;：:「」"'（）()]/g, '').toLowerCase();
 function agentAliases(a) {
   const first = a.name.split(/\s+/)[0];
-  return [first, a.provider, a.provider === 'claude' ? '克勞德' : '扣得克斯', a.id].map(norm).filter(Boolean);
+  return [first, a.provider, a.provider === 'claude' ? tt('克勞德') : tt('扣得克斯'), a.id].map(norm).filter(Boolean);
 }
 function matchAgent(t) {
   let best = null, len = 0;
@@ -2269,7 +2284,7 @@ async function onUtterance(raw) {
     if (/^(停止|停|暫停|中斷|stop|停下來|不要做了)$/.test(t)) { await voiceStop(); return; }
     if (/^(重複|再說一次|再念一次|重念|重講|沒聽清楚|聽不清楚|你說什麼|再問一次)$/.test(t)) {
       if (V.vq) { askNext(true); return; }        // 正在問你問題：重念題目與選項
-      speak(V.lastReply || '還沒有回覆可以念'); return;
+      speak(V.lastReply || tt('還沒有回覆可以念')); return;
     }
     if (/^(繼續|後面|繼續念|然後呢)$/.test(t) && V.rest) { readMore(); return; }
     if (/^(結束語音|關閉語音|離開語音|結束駕駛模式|語音關閉|關掉語音)$/.test(t)) { exitVoice(true); return; }
@@ -2278,7 +2293,7 @@ async function onUtterance(raw) {
   const sw = t.match(/^(切換到?|切到|換到|換成|叫)(.+)$/);
   if (sw && t.length <= 14) {
     const a = matchAgent(sw[2]);
-    if (a) { if (a.id !== current) { select(a.id); } speak(`切換到${a.name.split(/\s+/)[0]}`); return; }
+    if (a) { if (a.id !== current) { select(a.id); } speak(tt('切換到{0}', [a.name.split(/\s+/)[0]])); return; }
   }
   if (V.vq) { answerByVoice(raw, t); return; }
   V.readSeq++; V.preparing = false; stopSpeaking();   // 新的話進來，還在整理或念到一半的舊回覆都不念了
@@ -2292,7 +2307,7 @@ async function onUtterance(raw) {
     const r = await api(`api/agents/${current}/send`, { text: raw, voice: true });
     setComposerText('');
     V.sentAt = Date.now(); beep('sent');
-  } catch (e) { beep('err'); speak('送出失敗，' + e.message); }
+  } catch (e) { beep('err'); speak(tt('送出失敗，') + e.message); }
 }
 
 async function post(path, body, ms) {
@@ -2305,13 +2320,13 @@ async function post(path, body, ms) {
 }
 function runVoiceAction(act) {
   if (act === 'stop') return voiceStop();
-  if (act === 'repeat') return speak(V.lastReply || '還沒有回覆可以念');
-  if (act === 'more') return V.rest ? readMore() : speak('沒有了');
+  if (act === 'repeat') return speak(V.lastReply || tt('還沒有回覆可以念'));
+  if (act === 'more') return V.rest ? readMore() : speak(tt('沒有了'));
   if (act === 'status') return speak(statusSentence());
   if (act === 'exit') return exitVoice(true);
   if (act.startsWith('switch:')) {
     const a = agents.find(x => x.id === act.slice(7));
-    if (a) { if (a.id !== current) select(a.id); speak(`切換到${a.name.split(/\s+/)[0]}`); }
+    if (a) { if (a.id !== current) select(a.id); speak(tt('切換到{0}', [a.name.split(/\s+/)[0]])); }
   }
 }
 
@@ -2321,9 +2336,9 @@ function statusSentence() {
   if (status === 'working') {
     const sec = workStart ? Math.round((Date.now() - workStart) / 1000) : 0;
     const lastTool = items.findLast(x => x.t === 'tool');
-    return `${name}還在工作，${sec} 秒了${lastTool && !lastTool.done ? '，正在用 ' + lastTool.name : ''}`;
+    return tt('{0}還在工作，{1} 秒了{2}', [name, sec, lastTool && !lastTool.done ? tt('，正在用 ') + lastTool.name : '']);
   }
-  if (status === 'waiting') return `${name}在等你回答問題`;
+  if (status === 'waiting') return tt('{0}在等你回答問題', [name]);
   return `${name}${STATUS_TEXT[status] || status}`;
 }
 
@@ -2331,8 +2346,8 @@ async function voiceStop() {
   stopSpeaking(); V.rest = '';
   if (status === 'working' || status === 'waiting') {
     try { await api(`api/agents/${current}/interrupt`, {}); } catch {}
-    speak('好，停止');
-  } else speak('好');
+    speak(tt('好，停止'));
+  } else speak(tt('好'));
 }
 
 function readMore() {
@@ -2340,7 +2355,7 @@ function readMore() {
   V.rest = rest;
   // 文字模式（圈選朗讀）沒有語音指令可以說「繼續」，所以一段念完自動接下一段
   if (V.textRead) { speak(now, () => { if (V.rest && V.textRead) readMore(); }); return; }
-  speak(now + (rest ? '。後面還有，要聽請說繼續。' : ''));
+  speak(now + (rest ? tt('。後面還有，要聽請說繼續。') : ''));
 }
 // 這段回覆適不適合直接念：plain 直接念、heavy 一定改寫、borderline 讓 Jev 判斷
 function speechLevel(t) {
@@ -2402,7 +2417,7 @@ async function readSummary(text, ask, mode) {
   const voice = mode !== 'text';
   const live = () => (voice ? V.on : V.textRead);   // 還要不要繼續念（語音模式離開、文字朗讀被停都算不要）
   const plain = toSpeech(text);
-  if (!plain) { const m = voice ? '完成了' : '這段沒有念得出來的文字'; V.lastReply = m; speak(m); return; }
+  if (!plain) { const m = voice ? tt('完成了') : tt('這段沒有念得出來的文字'); V.lastReply = m; speak(m); return; }
   const level = speechLevel(text);
   if (level === 'plain') { speakText(plain); return; }
   const seq = ++V.readSeq;
@@ -2437,7 +2452,7 @@ async function readSummary(text, ask, mode) {
   else {
     // 改寫失敗：念開頭一段就好，細節看螢幕
     const [head] = splitForReading(plain.slice(0, 200));
-    V.lastReply = head; V.rest = ''; speak(head + (voice ? '。細節請看螢幕。' : ''));
+    V.lastReply = head; V.rest = ''; speak(head + (voice ? tt('。細節請看螢幕。') : ''));
   }
 }
 function readReply(text, ask) { return readSummary(text, ask, 'voice'); }
@@ -2448,12 +2463,12 @@ function readReply(text, ask) { return readSummary(text, ask, 'voice'); }
 function askNext(again) {
   const { item, idx } = V.vq;
   const q = item.questions[idx];
-  const opts = (q.options || []).map((o, i) => `${i + 1}，${o.label}`).join('；');
-  let say = `${item.questions.length > 1 ? `第 ${idx + 1} 題，` : ''}${q.question}`;
+  const opts = (q.options || []).map((o, i) => `${i + 1}，${tt(o.label)}`).join('；');
+  let say = `${item.questions.length > 1 ? tt('第 {0} 題，', [idx + 1]) : ''}${qText(q)}`;
   const sep = /[。？！?!]$/.test(say) ? '' : '。';
-  if (opts) say += `${sep}選項：${opts}。請說號碼${q.multiSelect ? '，可以說好幾個' : ''}${q.allowOther ? '，或直接說答案' : ''}。`;
-  else say += `${sep}請直接說答案。`;
-  say += '不想回答就說略過。';
+  if (opts) say += tt('{0}選項：{1}。請說號碼{2}{3}。', [sep, opts, q.multiSelect ? tt('，可以說好幾個') : '', q.allowOther ? tt('，或直接說答案') : '']);
+  else say += tt('{0}請直接說答案。', [sep]);
+  say += tt('不想回答就說略過。');
   V.lastAsk = say;                     // 說「重複」要再念這一題，不是念上一則回覆
   if (!again) voiceLogAdd('reply', say);
   speak(say);
@@ -2466,7 +2481,7 @@ function parseNumbers(t) {
 async function answerByVoice(raw, t) {
   const { item } = V.vq;
   if (/^(略過|跳過|算了|不用了|不要|取消)$/.test(t)) {
-    V.vq = null; submitAnswer(item, null, true); speak('好，略過'); return;
+    V.vq = null; submitAnswer(item, null, true); speak(tt('好，略過')); return;
   }
   const q = item.questions[V.vq.idx];
   const opts = q.options || [];
@@ -2478,7 +2493,7 @@ async function answerByVoice(raw, t) {
   else if (opts.length && /^(用|選|就)?(最前面?(那|一)?個?|前面那個|第一個|最上面那個)(好了|吧)?$/.test(t)) picked = [opts[0].label];
   else if (nums.length && t.replace(/第|個|和|跟|還有|與|號|選項|選|[1-9]|10|[一二兩三四五六七八九十]/g, '').length <= 2) picked = nums.map(n => opts[n - 1].label);
   if (!picked.length) {
-    for (const o of opts) { const l = norm(o.label); if (l.length >= 2 && (t.includes(l) || (t.length >= 2 && l.includes(t)))) picked.push(o.label); }
+    for (const o of opts) { const l = norm(tt(o.label)); if (l.length >= 2 && (t.includes(l) || (t.length >= 2 && l.includes(t)))) picked.push(o.label); }
     if (!q.multiSelect) picked = picked.slice(0, 1);
   }
   if (!picked.length && opts.length) {
@@ -2490,14 +2505,14 @@ async function answerByVoice(raw, t) {
   }
   if (!picked.length) {
     if (q.allowOther || !opts.length) picked = [raw.trim()];
-    else { speak('沒聽懂，請說選項的號碼，或說略過'); return; }
+    else { speak(tt('沒聽懂，請說選項的號碼，或說略過')); return; }
   }
   V.vq.answers[q.id] = q.multiSelect ? picked : picked[0];
   V.vq.idx++;
-  if (V.vq.idx < item.questions.length) { speak(`好，${picked.join('、')}。`, () => V.vq && askNext()); return; }
+  if (V.vq.idx < item.questions.length) { speak(tt('好，{0}。', [picked.join('、')]), () => V.vq && askNext()); return; }
   const answers = V.vq.answers; V.vq = null;
   submitAnswer(item, answers, false);
-  speak(`好，${picked.join('、')}`);
+  speak(tt('好，{0}', [picked.join('、')]));
 }
 
 // ── SSE 事件掛勾 ──
@@ -2509,7 +2524,7 @@ function voiceOnItem(it) {
   //   碰輸入框仍然會停掉「正在念的那一段」（muteVoiceForApp），但下一輪的回覆照念。
   if (!V.on) return;
   // 核准不能用講的（辨識錯一個字就放行了），只提醒看畫面
-  if (it.t === 'question' && !it.answer && it.approval) { beep('done'); speak('有一個動作要你看畫面核准。'); return; }
+  if (it.t === 'question' && !it.answer && it.approval) { beep('done'); speak(tt('有一個動作要你看畫面核准。')); return; }
   if (it.t === 'question' && !it.answer) {
     V.vq = { item: it, idx: 0, answers: {} };
     beep('done'); askNext(); return;
@@ -2517,7 +2532,7 @@ function voiceOnItem(it) {
   if (it.t === 'turn') {
     V.vq = null;
     if (it.interrupted) return;                       // 「停止」時已經講過了
-    if (!it.ok) { beep('err'); speak('失敗了，' + toSpeech(it.error || '').slice(0, 120)); return; }
+    if (!it.ok) { beep('err'); speak(tt('失敗了，') + toSpeechtt(it.error || '').slice(0, 120)); return; }
     // 這一回合最後一段文字回覆（中間「我先查一下」之類的不念）
     let reply = '', ask = '';
     for (let i = items.length - 1; i >= 0; i--) {
@@ -2564,16 +2579,16 @@ function paintVoice() {
   // on＝語音模式（回覆會念出來），talking＝手指正按著。★不要動 innerHTML，裡面是麥克風圖示。
   orb.classList.toggle('on', !!V.on);
   orb.classList.toggle('talking', !!V.ptt);
-  const tip = V.ptt ? '放開送出'
-    : (V.on ? '語音模式開著（點一下切回文字模式）；按住說話' : '文字模式（點一下開語音模式）；按住說話');
+  const tip = V.ptt ? tt('放開送出')
+    : (V.on ? tt('語音模式開著（點一下切回文字模式）；按住說話') : tt('文字模式（點一下開語音模式）；按住說話'));
   orb.title = tip; orb.setAttribute('aria-label', tip);
   orb.setAttribute('aria-pressed', V.on ? 'true' : 'false');
-  if (V.on && !navigator.onLine && !input.value) setComposerText('網路斷線，語音辨識不能用', true);
+  if (V.on && !navigator.onLine && !input.value) setComposerText(tt('網路斷線，語音辨識不能用'), true);
 }
 setInterval(() => { if (V.on && status === 'working') paintVoice(); }, 1000);
 
 async function enterVoice() {
-  if (!SR) { say('這個瀏覽器不支援語音辨識。Android 請用 Chrome，iPhone 請用 Safari。', '語音模式'); return; }
+  if (!SR) { say(tt('這個瀏覽器不支援語音辨識。Android 請用 Chrome，iPhone 請用 Safari。'), tt('語音模式')); return; }
   stopTextRead();                     // 文字模式圈選的朗讀先收掉，免得兩邊搶著念
   V.on = true; V.vq = null; V.rest = '';
   showVoice(true); paintVoice();
@@ -2622,16 +2637,16 @@ window.renderInstall = function renderInstall() {
     box.textContent = '';
     const m = pwa.mode();
     if (m === 'prompt') {
-      const b = el('button', null, '📲 安裝到主畫面');
+      const b = el('button', null, tt('📲 安裝到主畫面'));
       b.onclick = async e => { e.stopPropagation(); $('#menu').hidden = true; await pwa.install(); renderInstall(); };
       box.append(b);
     } else if (m === 'chrome') {
       // 必須是真的 <a href>：intent:// 用 JS 導頁在部分 WebView 會被擋
-      const a = el('a', null, `📲 ${pwa.inAppBrowser()}裡不能安裝，用 Chrome 開啟`);
+      const a = el('a', null, tt('📲 {0}裡不能安裝，用 Chrome 開啟', [pwa.inAppBrowser()]));
       a.href = pwa.chromeIntentUrl();
       box.append(a);
     } else if (m === 'ios') {
-      box.append(el('div', 'ios', '📲 安裝到主畫面：點 Safari 下方的「分享」，再點「加入主畫面」。'));
+      box.append(el('div', 'ios', tt('📲 安裝到主畫面：點 Safari 下方的「分享」，再點「加入主畫面」。')));
     }
   }
 };
@@ -2644,33 +2659,33 @@ renderInstall();
 function paintPerm(st) {
   const full = st.permission === 'full';
   const box = $('#permSt');
-  box.textContent = full ? '全開——agent 不會問，直接動手' : '每次問我——agent 要動手前會跳出來等你同意';
+  box.textContent = full ? tt('全開——agent 不會問，直接動手') : tt('每次問我——agent 要動手前會跳出來等你同意');
   box.className = 'st ' + (full ? 'bad' : 'ok');
   for (const r of document.querySelectorAll('input[name=perm]')) r.checked = (r.value === st.permission);
-  const per = (st.perAgent || []).map(a => `${a.name}＝${a.permission === 'full' ? '全開' : '每次問'}`).join('、');
+  const per = (st.perAgent || []).map(a => `${a.name}＝${a.permission === 'full' ? tt('全開') : tt('每次問')}`).join('、');
   $('#permWarn').textContent =
-    (full ? '⚠ 全開等於把「在這台機器上執行任意指令」交給這個網頁，只有你完全信任登入名單時才這樣設。' : '')
-    + '改了要等 agent 下次啟動才生效（選單的「重新啟動程序」可以立刻套用）。'
-    + (per ? `　各自指定：${per}` : '');
+    (full ? tt('⚠ 全開等於把「在這台機器上執行任意指令」交給這個網頁，只有你完全信任登入名單時才這樣設。') : '')
+    + tt('改了要等 agent 下次啟動才生效（選單的「重新啟動程序」可以立刻套用）。')
+    + (per ? tt('　各自指定：{0}', [per]) : '');
 }
 let judgeEnabled = false;
 async function paintJudge(st) {
   const box = $('#judgeSt');
-  if (!st) { box.textContent = '讀不到設定'; box.className = 'st bad'; return; }
+  if (!st) { box.textContent = tt('讀不到設定'); box.className = 'st bad'; return; }
   judgeEnabled = !!st.enabled;
-  $('#judgeToggle').textContent = st.enabled ? '停用' : '啟用';
-  const why = !st.hasKey ? '沒有金鑰' : !st.enabled ? '被停用' : '';
-  box.textContent = st.on ? `啟用中（${st.model}）` : `未啟用——${why}，目前全部用規則判斷`;
+  $('#judgeToggle').textContent = st.enabled ? tt('停用') : tt('啟用');
+  const why = !st.hasKey ? tt('沒有金鑰') : !st.enabled ? tt('被停用') : '';
+  box.textContent = st.on ? tt('啟用中（{0}）', [st.model]) : tt('未啟用——{0}，目前全部用規則判斷', [why]);
   box.className = 'st ' + (st.on ? 'ok' : '');
   $('#judgeModel').value = st.model || '';
   $('#judgeUrl').value = st.url || '';
   $('#judgeKey').value = '';
   // 金鑰顯示遮過的樣子（頭 4 尾 4），才看得出來「有設、而且是哪一把」
-  $('#judgeKey').placeholder = st.hasKey ? `${st.keyHint}（留空＝不變，輸入 - ＝清掉）` : '尚未設定，貼上金鑰';
+  $('#judgeKey').placeholder = st.hasKey ? tt('{0}（留空＝不變，輸入 - ＝清掉）', [st.keyHint]) : tt('尚未設定，貼上金鑰');
 }
 async function settingsApi(patch) {
   try { return await api('api/admin/settings', patch); }
-  catch (e) { $('#judgeSt').textContent = '失敗：' + e.message; $('#judgeSt').className = 'st bad'; return null; }
+  catch (e) { $('#judgeSt').textContent = tt('失敗：') + e.message; $('#judgeSt').className = 'st bad'; return null; }
 }
 function paintSettings(st) {
   if (!st) return;
@@ -2718,7 +2733,7 @@ async function consumeShare() {
     if (!r) continue;
     await c.delete(key('share-file-' + i));
     const blob = await r.blob();
-    let name = '分享檔案' + (i + 1);
+    let name = tt('分享檔案') + (i + 1);
     try { name = decodeURIComponent(r.headers.get('X-Share-Name') || name); } catch {}
     files.push(new File([blob], name, { type: blob.type || 'application/octet-stream' }));
   }
@@ -2751,7 +2766,7 @@ async function checkUpdate(force) {
     const r = await fetch('api/version', { cache: 'no-store', headers: { 'X-Agent-Web': '1' } });
     if (!r.ok) return;
     const v = await r.json();
-    $('#verInfo').textContent = `版本 ${v.rev || '?'} · ${APP_VERSION}` + (v.version !== APP_VERSION ? `（伺服器已是 ${v.version}）` : '');
+    $('#verInfo').textContent = tt('版本 {0} · {1}', [v.rev || '?', APP_VERSION]) + (v.version !== APP_VERSION ? tt('（伺服器已是 {0}）', [v.version]) : '');
     if (v.version && v.version !== APP_VERSION) {
       $('#updBtn').hidden = false;
       navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {});   // 順便讓新 sw.js 先裝好
@@ -2760,7 +2775,7 @@ async function checkUpdate(force) {
 }
 // 草稿已即時存在 sessionStorage，重新載入會帶回來；agent 在伺服器上跑，重新載入不影響它
 async function reloadApp() {
-  const b = $('#updBtn'); b.disabled = true; b.textContent = '更新中…';
+  const b = $('#updBtn'); b.disabled = true; b.textContent = tt('更新中…');
   // 先讓新 sw.js 裝好（最多等 3 秒，網路卡住也要照樣重新載入）
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
@@ -2792,7 +2807,7 @@ function paintSelSpeak() {
   if (!s) { selSpeakBtn.hidden = true; selTxt = ''; return; }
   selTxt = s.txt;
   selSpeakBtn.className = '';
-  selSpeakBtn.textContent = '🔊 朗讀選取的 ' + (s.txt.length > 999 ? '999+' : s.txt.length) + ' 字';
+  selSpeakBtn.textContent = tt('🔊 朗讀選取的 ') + (s.txt.length > 999 ? '999+' : s.txt.length) + tt(' 字');
   selSpeakBtn.hidden = false;
   placeSelSpeak();
 }
@@ -2820,9 +2835,9 @@ function setPickSpeak(kind, tip) {
 }
 function paintTextRead() {
   if (!V.textSpeaking) return;
-  const label = V.preparing ? '⏳ 整理重點…（點一下取消）' : '⏹ 停止朗讀';
+  const label = V.preparing ? tt('⏳ 整理重點…（點一下取消）') : tt('⏹ 停止朗讀');
   if (V.readFrom === 'pick') {           // 從「圈選訊息」來的：停止鈕就是 pickbar 上那顆
-    setPickSpeak(V.preparing ? 'wait' : 'stop', V.preparing ? '整理重點中…（點一下取消）' : '停止朗讀');
+    setPickSpeak(V.preparing ? 'wait' : 'stop', V.preparing ? tt('整理重點中…（點一下取消）') : tt('停止朗讀'));
     selSpeakBtn.hidden = true;
     return;
   }
@@ -2840,7 +2855,7 @@ function stopTextRead() {
   if (!V.textRead && !V.textSpeaking) return;
   V.readSeq++; V.preparing = false; V.textRead = false; V.textSpeaking = false; V.rest = ''; V.readFrom = '';
   stopSpeaking();
-  setPickSpeak('speak', '朗讀');
+  setPickSpeak('speak', tt('朗讀'));
   selSpeakBtn.className = ''; selSpeakBtn.hidden = true;
 }
 async function startTextRead(text, from = 'sel') {
@@ -2877,17 +2892,17 @@ selSpeakBtn.addEventListener('pointerdown', e => {
 // 語音辨識一定要連網，斷線時從標頭、圓圈到提示字三個地方都要講出來
 function paintNet() {
   const c = $('#conn');
-  if (!navigator.onLine) { c.textContent = '⚠ 網路斷線'; c.classList.add('off'); }
+  if (!navigator.onLine) { c.textContent = tt('⚠ 網路斷線'); c.classList.add('off'); }
   else if (c.classList.contains('off')) { c.classList.remove('off'); c.textContent = ''; }
   if (V.on) paintVoice();
 }
 window.addEventListener('offline', () => {
   paintNet();
-  if (V.on) { beep('err'); showHeardErr('網路斷線：語音辨識要連網，等訊號回來或改用打字'); paintVoice(); }
+  if (V.on) { beep('err'); showHeardErr(tt('網路斷線：語音辨識要連網，等訊號回來或改用打字')); paintVoice(); }
 });
 window.addEventListener('online', () => {
   paintNet();
-  if (V.on && V.errShown) { clearHeardErr(); setComposerText('網路回來了，可以按住說話'); paintVoice(); }
+  if (V.on && V.errShown) { clearHeardErr(); setComposerText(tt('網路回來了，可以按住說話')); paintVoice(); }
   checkUpdate(true);
 });
 paintNet();

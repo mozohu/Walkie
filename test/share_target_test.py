@@ -44,7 +44,7 @@ try:
 
     with sync_playwright() as pw:
         br = pw.chromium.launch()
-        ctx = br.new_context(viewport={'width': 390, 'height': 844})
+        ctx = br.new_context(viewport={'width': 390, 'height': 844}, locale='zh-TW')
         ctx.add_cookies([{'name': 'agentweb', 'value': cookie('admin@example.com'), 'domain': '127.0.0.1', 'path': '/'}])
         pg = ctx.new_page()
         pg.goto(B); pg.wait_for_selector('#hdr:not([hidden])', timeout=30000)

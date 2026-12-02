@@ -78,15 +78,18 @@ for u in "$@"; do
   else
     usermod -aG agentweb-users "$u"
   fi
+  # ★12-03 資安審查 H3：這支以 root 跑、而且會重跑；家目錄裡的東西使用者自己能改，root 若跟著 symlink 走就會被帶去改系統檔。
+  # 所以家目錄本身不能是 symlink，裡面的目錄／檔案一律以該使用者身分建（runuser），他的 symlink 只能指到他本來就能動的東西
+  [ -L "/home/$u" ] && { echo "/home/$u 是 symlink，跳過 $u" >&2; continue; }
   chmod 750 "/home/$u"
+  as_user() { runuser -u "$u" -- "$@"; }
   # SSH 金鑰由使用者自己在 agent-web 設定（右上角選單「SSH 金鑰」）；這裡只確保檔案存在、權限對，不清掉已有的
-  install -d -m 700 -o "$u" -g "$u" "/home/$u/.ssh"
-  [ -e "/home/$u/.ssh/authorized_keys" ] || : > "/home/$u/.ssh/authorized_keys"
-  chown "$u:$u" "/home/$u/.ssh/authorized_keys"; chmod 600 "/home/$u/.ssh/authorized_keys"
+  as_user sh -c 'umask 077; [ -L "$HOME/.ssh" ] && exit 1; mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh" && [ ! -L "$HOME/.ssh/authorized_keys" ] && { [ -e "$HOME/.ssh/authorized_keys" ] || : > "$HOME/.ssh/authorized_keys"; } && chmod 600 "$HOME/.ssh/authorized_keys"' \
+    || { echo "$u：~/.ssh 或 authorized_keys 是 symlink，跳過" >&2; continue; }
   # 團隊共用說明（$TEAM_DIR/CLAUDE.md，服務帳號擁有、agentweb-users 只能讀）：使用者層級的 CLAUDE.md 連過去，每次開對話都會載入
   if [ -f "$TEAM_DIR/CLAUDE.md" ]; then
-    install -d -o "$u" -g "$u" -m 700 "/home/$u/.claude"
-    ln -sfn "$TEAM_DIR/CLAUDE.md" "/home/$u/.claude/CLAUDE.md"; chown -h "$u:$u" "/home/$u/.claude/CLAUDE.md"
+    as_user sh -c '[ -L "$HOME/.claude" ] && exit 1; mkdir -p "$HOME/.claude" && chmod 700 "$HOME/.claude" && ln -sfn "$1" "$HOME/.claude/CLAUDE.md"' sh "$TEAM_DIR/CLAUDE.md" \
+      || echo "$u：~/.claude 是 symlink，團隊 CLAUDE.md 沒連" >&2
   fi
   echo "$u：帳號就緒（執行檔用共用的 /usr/local/bin/claude、/usr/local/bin/codex；舊版留在 ~/.local/bin 的個人安裝不會動）"
 done

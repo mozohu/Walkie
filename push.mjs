@@ -80,8 +80,8 @@ export async function sendPush(sub, payload, { vapid, subject, ttl = 86400, urge
 
 // ── 訂閱與通知紀錄 ─────────────────────────────────────
 export class PushStore {
-  constructor(dataDir, { subject, log = () => {} } = {}) {
-    this.dir = dataDir; this.subject = subject; this.log = log;
+  constructor(dataDir, { subject, log = () => {}, extraHosts = process.env.PUSH_ENDPOINT_HOSTS || '' } = {}) {
+    this.dir = dataDir; this.subject = subject; this.log = log; this.extraHosts = extraHosts;
     this.subsFile = path.join(dataDir, 'push-subs.json');
     this.notesFile = path.join(dataDir, 'notifications.jsonl');
     this.vapid = loadVapid(dataDir);
@@ -89,10 +89,22 @@ export class PushStore {
   subs() { try { return JSON.parse(fs.readFileSync(this.subsFile, 'utf8')); } catch { return []; } }
   saveSubs(list) { fs.writeFileSync(this.subsFile + '.tmp', JSON.stringify(list, null, 2), { mode: 0o600 }); fs.renameSync(this.subsFile + '.tmp', this.subsFile); }
 
+  /** 推播服務主機白名單：Chrome／Firefox／Safari／Edge 的，加上 PUSH_ENDPOINT_HOSTS（逗號分隔，可用 *.example.com） */
+  endpointAllowed(host) {
+    if (!host) return false;
+    const match = pat => pat.startsWith('*.') ? host.endsWith(pat.slice(1)) || host === pat.slice(2) : host === pat;
+    if (String(this.extraHosts || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean).some(match)) return true;   // 管理員明寫的照單全收（測試用假服務也走這）
+    if (/^[\d.]+$|^\[|localhost$/.test(host)) return false;
+    return ['fcm.googleapis.com', 'android.googleapis.com', 'updates.push.services.mozilla.com', 'push.services.mozilla.com',
+      'web.push.apple.com', '*.push.apple.com', '*.notify.windows.com', '*.wns.windows.com'].some(match);
+  }
   /** 驗格式後存；同一個 endpoint 換帳號就改綁 */
   subscribe(email, sub, ua = '') {
     const endpoint = String(sub?.endpoint || '');
     if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000) throw new Error('訂閱網址不對');
+    // ★12-03 資安審查 M4：伺服器會對這個網址發 POST，不能讓登入者拿它當內網探測器；只收瀏覽器廠商的推播服務
+    let host = ''; try { host = new URL(endpoint).hostname.toLowerCase(); } catch { throw new Error('訂閱網址不對'); }
+    if (!this.endpointAllowed(host)) throw new Error('訂閱網址不是已知的推播服務：' + host);
     const keys = { p256dh: String(sub?.keys?.p256dh || ''), auth: String(sub?.keys?.auth || '') };
     if (unb64u(keys.p256dh).length !== 65 || unb64u(keys.auth).length < 16) throw new Error('訂閱金鑰格式不對');
     const list = this.subs().filter(s => s.endpoint !== endpoint);
@@ -112,7 +124,7 @@ export class PushStore {
   async notify({ to, title, body, url, tag, source }) {
     const emails = [...new Set((Array.isArray(to) ? to : [to]).map(e => String(e || '').toLowerCase()).filter(Boolean))];
     if (!emails.length) throw new Error('沒有收件帳號');
-    const note = { id: crypto.randomUUID(), ts: Date.now(), to: emails, title: String(title || '通知').slice(0, 120), body: String(body || '').slice(0, 20000), url: url ? String(url).slice(0, 500) : null, tag: tag ? String(tag).slice(0, 64) : null, source: source ? String(source).slice(0, 64) : null };
+    const note = { id: crypto.randomUUID(), ts: Date.now(), to: emails, title: String(title || '通知').slice(0, 120), body: String(body || '').slice(0, 20000), url: url && /^(https?:\/\/|\.?\/)/i.test(String(url)) ? String(url).slice(0, 500) : null, tag: tag ? String(tag).slice(0, 64) : null, source: source ? String(source).slice(0, 64) : null };
     fs.appendFileSync(this.notesFile, JSON.stringify(note) + '\n', { mode: 0o600 });
     // 推播只帶摘要（加密後上限約 4KB），全文在 agent-web 的通知清單看
     const payload = { id: note.id, title: note.title, body: note.body.length > 400 ? note.body.slice(0, 397) + '…' : note.body, tag: note.tag || note.id, url: note.url };

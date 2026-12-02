@@ -21,7 +21,7 @@ FAKE_BIP = """setTimeout(() => { const e = new Event('beforeinstallprompt'); e.p
 with sync_playwright() as p:
     b = p.chromium.launch()
     def ctx(**kw):
-        c = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=3, is_mobile=True, has_touch=True, **kw)
+        c = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=3, is_mobile=True, has_touch=True, locale='zh-TW', **kw)
         if SECRET: c.add_cookies([{'name': 'agentweb', 'value': cookie(), 'domain': host, 'path': cpath, 'secure': BASE.startswith('https')}])
         return c
     # 1. 可安裝性（Chrome 的判定）＋ SW

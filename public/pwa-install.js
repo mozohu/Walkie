@@ -30,8 +30,8 @@ export const inAppBrowser = () => {
   if (/\bLine\//i.test(ua)) return 'LINE';
   if (/FBAN|FBAV|FB_IAB/i.test(ua)) return 'Facebook';
   if (/Instagram/i.test(ua)) return 'Instagram';
-  if (/MicroMessenger/i.test(ua)) return '微信';
-  if (/; wv\)/i.test(ua)) return 'App 內建瀏覽器';
+  if (/MicroMessenger/i.test(ua)) return tt('微信');
+  if (/; wv\)/i.test(ua)) return tt('App 內建瀏覽器');
   return null;
 };
 

@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { terr } from './i18n.mjs';
 
 // 預設沒有外部服務（對話注入 agent-inject 由 server.mjs 固定併進來）；
 // 本機有其他服務要用金鑰查驗時，用環境變數 KEY_SERVICES（JSON：[{"name":"kb","label":"知識庫：查詢"}, …]）登記
@@ -27,6 +28,7 @@ export function createKeyStore({ dataDir, prefix = 'mk', services = DEFAULT_SERV
   let index = byHash();
   let dirtyUse = false;
   const save = () => { const tmp = `${file}.tmp-${process.pid}`; fs.writeFileSync(tmp, JSON.stringify(keys, null, 1), { mode: 0o600 }); fs.renameSync(tmp, file); index = byHash(); };
+  let lastUnknownAudit = 0;
   const audit = ev => { try { fs.appendFileSync(auditFile, JSON.stringify({ ts: Date.now(), ...ev }) + '\n', { mode: 0o600 }); } catch (e) { log('key audit 寫入失敗', e.message); } };
   // 90 天以前的稽核清掉（啟動時與每天一次）
   const prune = () => {
@@ -46,11 +48,11 @@ export function createKeyStore({ dataDir, prefix = 'mk', services = DEFAULT_SERV
     ownerActive: !k.owner || isActiveOwner(k.owner) });
   const check = ({ agentId, services, role }) => {
     if (!/^[a-z0-9-]{1,24}$/.test(agentId || '')) throw new Error('agentId 只能用小寫英數與 -（最多 24 字）');
-    if (RESERVED.has(agentId)) throw new Error(`agentId「${agentId}」是保留字`);
+    if (RESERVED.has(agentId)) throw terr('agentId「{0}」是保留字', [agentId]);
     if (!services?.length) throw new Error('至少要選一個服務');
     const bad = services.filter(s => !SERVICE_NAMES.includes(s));
-    if (bad.length) throw new Error(`沒有這個服務：${bad.join(', ')}`);
-    if (!ROLES.includes(role)) throw new Error(`角色只能是 ${ROLES.join('／')}`);
+    if (bad.length) throw terr('沒有這個服務：{0}', [bad.join(', ')]);
+    if (!ROLES.includes(role)) throw terr('角色只能是 {0}', [ROLES.join('／')]);
   };
   return {
     services,
@@ -66,7 +68,7 @@ export function createKeyStore({ dataDir, prefix = 'mk', services = DEFAULT_SERV
     issue({ agentId, name = '', owner = '', purpose = '', services, role = 'agent', expiresAt = null }, by) {
       agentId = String(agentId || '').toLowerCase();
       check({ agentId, services, role });
-      if (owner && !isActiveOwner(owner)) throw new Error(`擁有者 ${owner} 不在帳號清單`);
+      if (owner && !isActiveOwner(owner)) throw terr('擁有者 {0} 不在帳號清單', [owner]);
       const key = `${prefix}_${agentId}_${crypto.randomBytes(16).toString('hex')}`;
       const k = { id: crypto.randomUUID(), hash: sha256(key), prefix: key.slice(0, prefix.length + agentId.length + 6), agentId, name, owner: String(owner || '').toLowerCase(),
         purpose, services: [...new Set(services)], role, enabled: true, expiresAt: expiresAt ? Number(expiresAt) : null,
@@ -104,7 +106,7 @@ export function createKeyStore({ dataDir, prefix = 'mk', services = DEFAULT_SERV
       if (patch.role != null) next.role = patch.role;
       if (patch.owner != null) {   // 改擁有者：只能是帳號清單裡的人，或空的（不綁）
         const o = String(patch.owner).trim().toLowerCase();
-        if (o && !isActiveOwner(o)) throw new Error(`擁有者 ${o} 不在帳號清單`);
+        if (o && !isActiveOwner(o)) throw terr('擁有者 {0} 不在帳號清單', [o]);
         next.owner = o;
       }
       if (patch.services) next.services = [...new Set(patch.services)];
@@ -119,7 +121,7 @@ export function createKeyStore({ dataDir, prefix = 'mk', services = DEFAULT_SERV
       if (!token) return { known: false };
       const k = index.get(sha256(token));
       if (!k) {
-        if (String(token).startsWith(prefix + '_')) audit({ service, result: 'unknown', caller, note: String(token).slice(0, prefix.length + 8) });
+        if (String(token).startsWith(prefix + '_') && Date.now() - lastUnknownAudit > 10000) { lastUnknownAudit = Date.now(); audit({ service, result: 'unknown', caller, note: String(token).slice(0, prefix.length + 8) }); }   // 12-03 審查：未登入也能觸發，限速
         return { known: false };
       }
       let reason = null;

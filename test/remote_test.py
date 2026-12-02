@@ -121,7 +121,7 @@ def shots(d):      # SHOT=<目錄>：核准卡片與對話清單的桌機／手�
     with sync_playwright() as pw:
         b = pw.chromium.launch()
         for n, w, h in (('pc', 1100, 760), ('phone', 390, 760)):
-            c = b.new_context(viewport={'width': w, 'height': h}, extra_http_headers={'Cookie': cookie(ME)}); g = c.new_page(); errs = []
+            c = b.new_context(viewport={'width': w, 'height': h}, locale='zh-TW', extra_http_headers={'Cookie': cookie(ME)}); g = c.new_page(); errs = []
             g.on('pageerror', lambda e: errs.append(str(e))); g.goto(B + '/'); g.wait_for_selector('.q-card', timeout=10000); g.wait_for_timeout(500)
             g.screenshot(path=f'{d}/{n}-approve.png'); g.click('#menuBtn'); g.click('#sessBtn'); g.wait_for_selector('#sessList button'); g.screenshot(path=f'{d}/{n}-sess.png')
             mark(not errs and g.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'{n} 畫面沒有錯誤、沒有橫向捲動', errs); c.close()

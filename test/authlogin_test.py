@@ -64,7 +64,7 @@ shutil.copytree(os.path.join(SRC, 'public'), os.path.join(T, 'public'))
 os.makedirs(f'{T}/.config/agent-web', exist_ok=True)
 open(f'{T}/.config/agent-web/claude-oauth-token', 'w').write('sk-ant-oat01-STALE')
 env = {k: v for k, v in os.environ.items() if k not in ('ALLOWED_EMAILS', 'AGENTS_FILE')}
-env.update(PORT=str(PORT), HOST='127.0.0.1', DATA_DIR=f'{T}/data', SPEAK_MODEL='off', USERS_FILE='users.json',
+env.update(PORT=str(PORT), HOST='127.0.0.1', DATA_DIR=f'{T}/data', SPEAK_MODEL='off', USERS_FILE='users.json', TOKEN_TEST_COOLDOWN_MS='0',
            GOOGLE_CLIENT_ID='test.apps.googleusercontent.com', SESSION_SECRET=SECRET, HOME=T)
 srv = subprocess.Popen([NODE, 'server.mjs'], cwd=T, env=env, stdout=open(f'{T}/server.log', 'w'), stderr=subprocess.STDOUT)
 res = []

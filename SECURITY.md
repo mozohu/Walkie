@@ -20,6 +20,12 @@ Walkie 把「在主機上執行 AI agent」交給一個網頁。**能登入的�
   前端本來就要知道）、`POST /share`（分享失敗時的說明頁）、`/healthz`（經代理只回 `{"ok":true}`）。
   `/api/inject` 要金鑰中心發的金鑰。`/api/notify`、`/keys/*`、帶 Bearer 的請求只收本機直連。
 - 登入失敗同一個 IP 10 分鐘內 10 次就暫時擋下（429）。
+- **服務帳號碰同事家目錄時不跟 symlink**（12-03 審查後加）：上傳檔、附件下載、讀他的 `CLAUDE.md`／`MEMORY.md` 都用 `O_NOFOLLOW` 開檔，
+  再用 `/proc/self/fd` 驗實際路徑在他家目錄底下、不在服務帳號的家目錄或 `data/`。root 跑的 `agent-web-groups`、`run-as-setup.sh`
+  同樣不跟 symlink（家目錄裡的動作以該使用者身分執行）。
+- 推播訂閱網址只收瀏覽器廠商的推播服務（Google／Mozilla／Apple／Microsoft；自架的用 `PUSH_ENDPOINT_HOSTS` 加），
+  伺服器不會被拿來對內網發請求。回覆裡的**站外圖片不自動載入**，點了才顯示。
+- 能對 agent 注入訊息的金鑰（`agent-inject`），非超級管理員只能掛在自己名下。`data/` 目錄 700。
 
 ## 你要自己做的
 
@@ -32,6 +38,9 @@ Walkie 把「在主機上執行 AI agent」交給一個網頁。**能登入的�
 
 ## 已知限制
 
+- **ask 模式對「agent 跑在服務帳號底下」的使用者不是安全邊界**：核准的是他自己。這類使用者等同服務帳號本身，
+  所以多使用者請一律用各自的 Linux 帳號（第 9 步）。
+
 - 對話注入 API（`/api/inject`）沒有速率限制（金鑰是 32 字元十六進位，猜不到，但會被消耗資源）。建議在 nginx 加 `limit_req`。
 - **「本機直連」包含同一台主機上的所有 Linux 帳號**：多使用者模式下，同事在主機上開 shell 就能連 127.0.0.1——
   看得到 `/healthz` 的完整 agent 清單、呼叫 `/keys/verify` 查驗金鑰（猜不到金鑰，但可以試）。
@@ -39,7 +48,17 @@ Walkie 把「在主機上執行 AI agent」交給一個網頁。**能登入的�
 - **語音快速判斷器會把語音短句送到第三方**：設了 `JUDGE_API_KEY` 才會啟用，預設端點是 Vercel AI Gateway。
   不想外送就不要設（會退回規則判斷）。
 - 前端的 CSP 允許 inline script（`'unsafe-inline'`）。
-- 「筆電上的 agent」：主機上的服務帳號若被入侵，入侵者能對筆電上的 claude 送話並按核准。
+- 「筆電上的 agent」：主機上的服務帳號若被入侵，入侵者能對筆電上的 claude 送話並按核准。連接器預設 `permissionMode: auto`
+  （不用再按一次核准）；在意的話在連接器設定改成 `default`。
+- 外站可以用表單 POST 到 `/share` 把文字預填進輸入框（不會自動送出）；送出前看一眼。
+- 登出只清瀏覽器的 cookie；cookie 無狀態、14 天有效，無法撤銷單一裝置的 session。換 `SESSION_SECRET` 會讓所有人重新登入。
+- `/api/inject` 的金鑰綁定 agentId 只是標示，實際能打的是金鑰擁有者看得到的所有 agent（設計如此，見 API.md）。
+
+## 審查紀錄
+
+- 2026-12-03：公開前的獨立程式審查（唯讀），3 項 High（都只在多使用者模式成立：服務帳號跟 symlink 走、兩支 root 腳本跟 symlink 走）、
+  5 項 Medium 全部修掉或寫進上面的限制；Low 項修了登出標頭、登入失敗表清理、SSE 連線上限、使用者自建 agent 的執行檔白名單、
+  未知金鑰稽核限速。
 
 ## 回報漏洞
 
