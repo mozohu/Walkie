@@ -24,7 +24,7 @@
 | **對話注入 API** | 同台或其他服務用金鑰把訊息送進指定 agent 的 session（agent 之間互相傳話），見 [API.md](API.md) |
 | **筆電上的 agent** | 經 ssh 反向通道驅動你自己電腦上的 Claude Code，憑證不離開電腦 |
 
-介面有**繁體中文、English、简体中文、日本語、한국어**五種：照瀏覽器語言自動選，右上角選單「語言」可切換。程式內部的名字是 `agent-web`（服務名、cookie、`/usr/local/lib/agent-web`、`agentweb-users` 群組），
+介面有**繁體中文、English、简体中文、日本語、한국어**五種：照瀏覽器語言自動選，右上角選單「語言」下拉選擇。程式內部的名字是 `agent-web`（服務名、cookie、`/usr/local/lib/agent-web`、`agentweb-users` 群組），
 指的都是 Walkie。
 
 ## 安裝

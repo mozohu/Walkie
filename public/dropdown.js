@@ -72,7 +72,7 @@
       idx = sel.selectedIndex;
       // 往上開：下面放不下的時候
       const r = list.getBoundingClientRect();
-      if (r.bottom > innerHeight - 8) { list.style.bottom = '100%'; list.style.margin = '0 0 4px'; }
+      if (r.bottom > innerHeight - 8) { list.style.top = 'auto'; list.style.bottom = '100%'; list.style.margin = '0 0 4px'; }
       list.children[idx]?.scrollIntoView({ block: 'nearest' });
     };
     const move = (d) => {

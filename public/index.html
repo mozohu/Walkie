@@ -254,9 +254,14 @@ dialog#tokenDlg::backdrop, dialog#judgeDlg::backdrop { background: rgba(0,0,0,.4
 .menu button { display: flex; align-items: center; gap: 10px; }
 .menu button .mv { margin-left: auto; font-size: 12px; color: var(--muted); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu button .mv.on { color: var(--ok); } .menu button .mv.warn { color: var(--err); }
+.menu .lang-row { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 10px; color: var(--ink); }
+.menu .lang-row .dd { margin-left: auto; }
+.menu .lang-row .dd-btn { display: inline-flex; width: auto; gap: 8px; padding: 4px 10px; font-size: 13px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; }
+.menu .lang-row .dd-list { left: auto; right: 0; top: 100%; }
+.menu .lang-row .dd-list button { display: block; }
 /* 訂閱用量（12-02）：一行一個額度，標籤＋進度條＋「47% · 19:49」（重設時間） */
 .menu button.urow { gap: 8px; padding-top: 5px; padding-bottom: 5px; }
-.menu .urow .ul { flex: none; width: 3.4em; font-size: 13px; }
+.menu .urow .ul { flex: none; min-width: 3.4em; font-size: 13px; white-space: nowrap; }
 .menu .urow .ubar { flex: 1; min-width: 56px; max-width: 160px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .menu .urow .ubar i { display: block; height: 100%; width: 0; background: var(--ok); border-radius: 3px; transition: width .3s; }
 .menu .urow .ubar i.hi { background: var(--warn); } .menu .urow .ubar i.full { background: var(--err); }
@@ -441,7 +446,8 @@ select.chip { border-radius: 999px; padding: 3px 26px 3px 12px; font-size: 13px;
   <button data-act="notes" id="notesBtn">通知<span class="mv" id="notesVal"></span></button>
   <button data-act="ssh" id="sshBtn" hidden>SSH 金鑰</button>
   <button data-act="theme">外觀<span class="mv" id="themeVal"></span></button>
-  <button data-act="lang">語言<span class="mv" id="langVal"></span></button>
+  <!-- 12-03 維護者：「語系要可以下拉選擇，不是一個一個切」 -->
+  <div class="lang-row"><span>語言</span><select id="langSel" aria-label="語言"></select></div>
   <button data-act="tools" id="toolsBtn">執行細節<span class="mv" id="toolsVal"></span></button>
   <div class="install-box" id="installMenu"></div>
   <button data-act="admin" id="adminBtn" hidden>管理介面</button>
@@ -1872,7 +1878,6 @@ function paintMenuAgent() {
   jv.className = 'mv' + (judgeInfo?.on ? ' on' : '');
   const dark = (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
   $('#themeVal').textContent = dark ? tt('深色') : tt('淺色');
-  $('#langVal').textContent = I18N.names[I18N.lang] || I18N.lang;
   paintToolsBtn();
   const nu = $('#notesBtn').classList.contains('has-unread');
   $('#notesVal').textContent = nu ? tt('有未讀') : '';
@@ -1918,12 +1923,18 @@ async function loadUsage(fresh) {
     row.title = tt('{0}額度已用 {1}%{2}（點一下重新查詢）', [label, pct, w.resets ? tt('，{0} 重設', [w.resets]) : '']);
   }
 }
+// 語言下拉：選項用各語言自己的名字；選了就寫 cookie 重新整理（server 才嵌得到對的字典）
+{
+  const ls = $('#langSel');
+  for (const l of I18N.supported) { const o = document.createElement('option'); o.value = l; o.textContent = I18N.names[l] || l; ls.append(o); }
+  ls.value = I18N.lang;
+  ls.addEventListener('change', () => { if (ls.value !== I18N.lang) I18N.set(ls.value); });
+}
 $('#menuBtn').onclick = e => { e.stopPropagation(); paintMenuAgent(); $('#menu').hidden = !$('#menu').hidden; if (!$('#menu').hidden) { loadHostInfo(); loadUsage(false); } };
 document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) $('#menu').hidden = true; });
 async function menuAct(act) {
   const name = agents.find(a => a.id === current)?.name;
   if (act === 'perm') { await cyclePerm(); return; }
-  if (act === 'lang') { const L = I18N.supported; I18N.set(L[(L.indexOf(I18N.lang) + 1) % L.length]); return; }   // 點一下換下一種語言（寫 cookie 後重新整理）
   if (act === 'theme') {
     const dark = matchMedia('(prefers-color-scheme: dark)').matches;
     const cur = document.documentElement.dataset.theme || (dark ? 'dark' : 'light');

@@ -100,22 +100,27 @@ try:
             mark(not errs, '英文頁面沒有 JS 錯誤', str(errs[:2]))
             mark(pg.evaluate('document.documentElement.lang') == 'en', '<html lang> 是 en')
             pg.click('#menuBtn'); pg.wait_for_timeout(300)   # 選單的值（外觀／語言）是打開時才畫
-            lang_btn = pg.locator('#menu [data-act="lang"]')
-            mark(dicts['en']['語言'] in lang_btn.inner_text() and lang_btn.locator('#langVal').inner_text() == 'English', '選單「語言」列翻成英文、顯示 English', lang_btn.inner_text())
+            row = pg.locator('#menu .lang-row')
+            mark(dicts['en']['語言'] in row.inner_text() and row.locator('.dd-btn').inner_text().strip() == 'English', '選單「語言」列翻成英文、下拉顯示 English', row.inner_text())
+            row.locator('.dd-btn').click(); pg.wait_for_timeout(200)
+            if os.environ.get('SHOT'): pg.screenshot(path=os.environ['SHOT'])
+            opts = [b.inner_text() for b in row.locator('.dd-list button').all()]
+            mark(opts == ['繁體中文', 'English', '简体中文', '日本語', '한국어'], '下拉列出五種語言（各用自己的名字）', str(opts))
+            mark(not pg.locator('#menu').is_hidden(), '打開下拉時選單不會被關掉')
             theme = pg.locator('#menu [data-act="theme"]').inner_text()
             mark(dicts['en']['外觀'] in theme, '靜態選單文字（外觀）被 I18N.apply 換掉', theme)
             ph = pg.get_attribute('#input', 'placeholder') if pg.query_selector('#input') else None
             mark(ph is None or not re.search(r'[㐀-鿿]', ph), '輸入框 placeholder 不是中文', str(ph))
             cjk = pg.evaluate('''() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const out = []; for (let n = w.nextNode(); n; n = w.nextNode()) { const p = n.parentElement; if (!p || ['SCRIPT','STYLE'].includes(p.tagName) || !p.offsetParent) continue; const t = n.nodeValue.trim(); if (/[㐀-鿿]/.test(t)) out.push(t.slice(0, 30)); } return out; }''')
-            cjk = [t for t in cjk if t != '測試']   # agent 名稱是資料，不翻
+            cjk = [t for t in cjk if not t.startswith('測試') and t not in ('繁體中文', '简体中文', '日本語', '한국어')]   # agent 名稱是資料、語言用自己的名字，都不翻
             mark(len(cjk) <= 3, f'英文介面看得到的中文殘留 ≤3（{len(cjk)}）', str(cjk[:8]))
             # 點「語言」→ 下一種（zh-Hans）、cookie 寫了、重新整理後字典換了
-            lang_btn.click(); pg.wait_for_load_state('load'); pg.wait_for_timeout(800)
+            row.locator('.dd-list button', has_text='日本語').click(); pg.wait_for_load_state('load'); pg.wait_for_timeout(800)
             ck = {x['name']: x['value'] for x in c.cookies(B)}
-            mark(ck.get('aw_lang') == 'zh-Hans', '點一下換下一種：cookie aw_lang=zh-Hans', str(ck.get('aw_lang')))
-            mark(pg.evaluate('window.I18N.lang') == 'zh-Hans' and pg.evaluate('document.documentElement.lang') == 'zh-Hans', '重新整理後是简体')
+            mark(ck.get('aw_lang') == 'ja', '直接選日本語：cookie aw_lang=ja', str(ck.get('aw_lang')))
+            mark(pg.evaluate('window.I18N.lang') == 'ja' and pg.evaluate('document.documentElement.lang') == 'ja', '重新整理後是日文')
             pg.click('#menuBtn'); pg.wait_for_timeout(300)
-            mark(pg.locator('#menu [data-act="lang"] #langVal').inner_text() == '简体中文', '顯示 简体中文')
+            mark(pg.locator('#menu .lang-row .dd-btn').inner_text().strip() == '日本語', '下拉顯示 日本語')
             # I18N.set 直接切回繁中
             pg.evaluate("window.I18N.set('zh-Hant')"); pg.wait_for_load_state('load'); pg.wait_for_timeout(500)
             mark(pg.evaluate('window.I18N.lang') == 'zh-Hant' and '外觀' in pg.locator('#menu [data-act="theme"]').inner_text(), 'I18N.set 切回繁中，原文回來')
