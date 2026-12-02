@@ -1,0 +1,26 @@
+# Walkie 的 systemd --user unit 範例（見 INSTALL.md 第 6 步）
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/agent-web.service.example ~/.config/systemd/user/agent-web.service
+#   程式不在 ~/agent-web、或 node 不在下面的 PATH 時改路徑 → systemctl --user daemon-reload && systemctl --user enable --now agent-web
+#   sudo loginctl enable-linger $USER     （沒登入時也要一直跑）
+[Unit]
+Description=Walkie (agent-web) — Claude Code / Codex web UI
+After=network-online.target
+
+[Service]
+Type=simple
+# 程式目錄（git clone 的位置）
+WorkingDirectory=%h/agent-web
+# PATH 要找得到 node（20 以上）、claude、codex、python3、sudo。
+# node 用 nvm／fnm 裝的：`dirname $(command -v node)` 的結果加在最前面
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/agent-web/secrets.env
+ExecStart=/usr/bin/env node %h/agent-web/server.mjs
+Restart=always
+RestartSec=3
+# 子程序（claude／codex）跟著服務一起停，不留孤兒
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

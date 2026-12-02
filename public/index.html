@@ -1,0 +1,2899 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>{{APP_NAME}}</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png?v={{ICON_V}}" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v={{ICON_V}}">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f1f1d" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="{{APP_SHORT}}">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script src="dropdown.js"></script>
+<script type="module">
+// ★ 要在頁面很早期就掛上 beforeinstallprompt 的監聽
+import { pwaInstall } from './pwa-install.js';
+window.__pwa = pwaInstall({ onChange: () => window.renderInstall?.() });
+window.renderInstall?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(err => console.error('[pwa] sw 註冊失敗', err));
+</script>
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1db;
+  --accent: #c2410c; --accent-ink: #fff; --user: #1f2937; --user-ink: #f9fafb;
+  --pick: #f97316;                /* 點選要匯出的訊息：橘框（深淺色都一樣）*/
+  --think: #6d5f8a; --think-bg: #f3f0f8; --tool-bg: #f2f1ed; --ok: #15803d; --warn: #b45309; --err: #b91c1c;
+  --code-bg: #1e1e1c; --code-ink: #e8e6e1;
+  color-scheme: light; --sel-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3e%3cpath d='M1 1l5 5 5-5' stroke='%231d1d1b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3e%3c/svg%3e");
+  /* agent 頁籤（12-02 維護者：「配合現在是黑色系還是白色系。黑色系的時候就用深黑色代表選中的，
+     白色系的時候就用白色代表選中的」）：選中的是這個主題的極端色，沒選的往另一邊退一階 */
+  --tab-on: #ffffff; --tab-on-ink: #1a1a18; --tab-off: #e9e8e4; --tab-off-ink: #6b6a66;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9993; --line: #33322f;
+    --accent: #f97316; --accent-ink: #1a1a18; --user: #e7e5e0; --user-ink: #1a1a18;
+    --think: #b6a8d6; --think-bg: #25222c; --tool-bg: #262624; --ok: #4ade80; --warn: #fbbf24; --err: #f87171;
+    --code-bg: #111110; --code-ink: #e8e6e1;
+    color-scheme: dark; --sel-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3e%3cpath d='M1 1l5 5 5-5' stroke='%23ecebe7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3e%3c/svg%3e");
+    --tab-on: #000000; --tab-on-ink: #f3f2ee; --tab-off: #2a2a27; --tab-off-ink: #9b9993;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9993; --line: #33322f;
+  --accent: #f97316; --accent-ink: #1a1a18; --user: #e7e5e0; --user-ink: #1a1a18;
+  --think: #b6a8d6; --think-bg: #25222c; --tool-bg: #262624; --ok: #4ade80; --warn: #fbbf24; --err: #f87171;
+  --code-bg: #111110; --code-ink: #e8e6e1;
+    color-scheme: dark; --sel-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3e%3cpath d='M1 1l5 5 5-5' stroke='%23ecebe7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3e%3c/svg%3e");
+  --tab-on: #000000; --tab-on-ink: #f3f2ee; --tab-off: #2a2a27; --tab-off-ink: #9b9993;
+}
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }   /* header／footer 有設 display，會蓋掉 hidden 屬性 */
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif; display: flex; flex-direction: column; }
+button { font: inherit; cursor: pointer; }
+header { display: flex; align-items: center; gap: 8px; padding: 8px 16px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--line); background: var(--panel); }
+/* 左上角的 App 圖示＝這台主機的 ICON_SET，用來一眼分辨現在開的是哪一台 agent-web。
+   12-02 維護者：「沒對齊」——頁籤改成貼著標頭底線之後，標頭裡其他東西還維持垂直置中，
+   比頁籤上的字高了 9 px。改成大家一起貼著同一條基線：底部對齊，下緣再留 2px。 */
+/* 12-02 維護者：「那把 logo 做成透明的啊，你像這裡很醜」——原本貼的是整顆 App 圖示（含深色圓角方底），
+   在淺色主題的標頭上就是一塊突兀的黑方塊。改用 icons/logo.png（透明底、只有氣泡、裁到內容邊界），
+   所以不再需要底色與圓角，同樣 28px 的位置換成氣泡本身填滿，看起來也大一圈。 */
+.app-logo { flex: 0 0 auto; width: 30px; height: 30px; object-fit: contain;
+  align-self: flex-end; margin-bottom: -3px; }
+.conn, .upd-btn, .menu-btn { align-self: flex-end; margin-bottom: -2px; }
+/* agent 切換做成頁籤（12-02 維護者：「最上面的 agent 按鈕改成頁籤的形式」）：
+   不是分開的膠囊鈕，而是坐在標頭底線上的一排資料夾頁籤。
+   選中的那個用這個主題的極端色（12-02 維護者：「白色系的時候就用白色，黑色系的時候就用深黑色」）：
+   淺色主題＝純白、深色主題＝純黑，字色跟著反過來；沒選的往另一邊退一階、字轉灰。
+   ★不能用 --panel 當選中色：深色主題的 --panel 就是標頭自己的顏色，整排看起來一樣
+     （12-02 維護者 回報「不夠明顯」）。
+   標頭那條底線在所有頁籤下方連成一條，整排才看得出是同一列頁籤。 */
+.tabs { display: flex; gap: 0; flex: 1; overflow-x: auto; scrollbar-width: none; align-self: flex-end; margin-bottom: -9px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 10px 10px 0 0;
+  background: var(--tab-off); color: var(--tab-off-ink); padding: 7px 14px 8px; position: relative; top: 1px; }
+.tab.active { background: var(--tab-on); color: var(--tab-on-ink); border-color: var(--tab-on); font-weight: 600; z-index: 1;
+  box-shadow: 0 -1px 6px rgba(0,0,0,.22); }
+.tab.active .dot { box-shadow: 0 0 0 1px color-mix(in srgb, var(--tab-on-ink) 25%, transparent); }   /* 極端色上的狀態點描一圈才不會糊掉 */
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.idle { background: var(--ok); } .dot.working, .dot.starting { background: var(--accent); animation: pulse 1.2s infinite; }
+.dot.waiting { background: var(--warn); animation: pulse 1.2s infinite; } .dot.error { background: var(--err); } .dot.stopped { background: var(--muted); }
+@keyframes pulse { 50% { opacity: .35; } }
+.upd-btn { border: none; background: var(--accent); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; white-space: nowrap; flex: none; animation: upd-in .3s ease-out; }
+.upd-btn:disabled { opacity: .6; }
+@keyframes upd-in { from { transform: scale(.8); opacity: 0; } }
+.menu-btn { border: none; background: transparent; color: var(--muted); font-size: 20px; padding: 4px 8px; }
+.menu { position: absolute; right: 12px; top: 52px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.15); padding: 6px; z-index: 30; min-width: 200px; }
+.menu button { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--ink); padding: 8px 10px; border-radius: 6px; }
+.menu button:hover { background: var(--tool-bg); }
+.install-box:empty { display: none; }
+.install-box a, .install-box button { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--accent); padding: 8px 10px; border-radius: 6px; font: inherit; text-decoration: none; font-weight: 600; }
+.install-box .ios { font-size: 13px; color: var(--muted); padding: 6px 10px; line-height: 1.5; }
+#login .install-box { margin-top: 28px; border: 1px solid var(--line); border-radius: 10px; }
+.menu .info { font-size: 12px; color: var(--muted); padding: 6px 10px; word-break: break-all; border-top: 1px solid var(--line); margin-top: 4px; }
+main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+#log { max-width: 860px; margin: 0 auto; padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
+.msg-user { align-self: flex-end; max-width: 85%; background: var(--user); color: var(--user-ink); padding: 8px 14px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; word-break: break-word; }
+.msg-user .source-agent { display: block; margin: -1px 0 4px; font-size: 11px; line-height: 1.25; font-weight: 700; letter-spacing: .02em; opacity: .7; }
+.msg-text { word-break: break-word; }
+.msg-text > :first-child { margin-top: 0; } .msg-text > :last-child { margin-bottom: 0; }
+.msg-text.streaming::after { content: "▍"; color: var(--accent); animation: blink 1s steps(1) infinite; margin-left: 1px; }
+@keyframes blink { 50% { opacity: 0; } }
+.msg-text pre { background: var(--code-bg); color: var(--code-ink); padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+.msg-text code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .9em; }
+.msg-text :not(pre) > code { background: var(--tool-bg); padding: 1px 5px; border-radius: 4px; }
+.msg-text table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 14px; }
+.msg-text th, .msg-text td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.msg-text th { background: var(--tool-bg); }
+.msg-text a { color: var(--accent); }
+.msg-text h1, .msg-text h2, .msg-text h3 { font-size: 1.05em; margin: 1em 0 .4em; }
+.msg-text ul, .msg-text ol { padding-left: 1.4em; }
+.msg-text blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
+/* Jellyfishbao 的 rich reply：圖表由前端依 JSON 組 SVG，圖片只接受 HTTPS 或本 agent 的已上傳檔。 */
+.msg-text .chart { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--tool-bg); overflow-x: auto; }
+.msg-text .chart svg { display: block; width: 100%; min-width: 390px; height: auto; }
+.msg-text .chart-title { margin-bottom: 7px; color: var(--ink); font-size: 13px; font-weight: 700; }
+.msg-text .chart-unit { color: var(--muted); font-weight: 500; }
+.msg-text .chart-pending { color: var(--muted); font-size: 13px; }
+.msg-text .render-image { margin: 10px 0; }
+.msg-text .render-image a { display: inline-block; max-width: 100%; }
+.msg-text .render-image img { display: block; max-width: min(100%, 720px); max-height: 560px; border: 1px solid var(--line); border-radius: 10px; object-fit: contain; background: var(--tool-bg); }
+.msg-text .render-image figcaption { margin-top: 4px; font-size: 12px; color: var(--muted); }
+/* 圖片點開仍留在已登入的 App 裡，避免新分頁少了認證 cookie 而只顯示 unauthorized。 */
+dialog#imageDlg { border: 0; padding: 0; max-width: min(1100px, 100vw); max-height: 100vh; background: #111; color: #fff; }
+dialog#imageDlg::backdrop { background: rgba(0,0,0,.82); }
+#imageDlg .image-view { position: relative; display: flex; flex-direction: column; max-width: min(1100px, 100vw); max-height: 100vh; }
+#imageDlg img { display: block; max-width: 100%; max-height: calc(100vh - 58px); object-fit: contain; }
+#imageDlg .image-close { position: absolute; top: 10px; right: 10px; width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(0,0,0,.68); color: #fff; font-size: 25px; line-height: 1; }
+#imageDlg .image-caption { min-height: 42px; padding: 10px 54px 10px 14px; color: #e7e5e0; font-size: 14px; overflow-wrap: anywhere; }
+details.think { background: var(--think-bg); color: var(--think); border-radius: 10px; padding: 6px 12px; font-size: 14px; }
+details.think summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; user-select: none; }
+details.think summary::-webkit-details-marker { display: none; }
+details.think .body { white-space: pre-wrap; margin-top: 6px; max-height: 320px; overflow-y: auto; }
+.spinner { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+details.tool { background: var(--tool-bg); border-radius: 8px; font-size: 13px; }
+details.tool summary { cursor: pointer; padding: 5px 10px; display: flex; gap: 8px; align-items: center; list-style: none; min-width: 0; }
+details.tool summary::-webkit-details-marker { display: none; }
+details.tool .name { font-weight: 600; flex: none; }
+details.tool .sum { color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+details.tool.err .name { color: var(--err); }
+details.tool pre { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); white-space: pre-wrap; word-break: break-all; max-height: 300px; overflow-y: auto; font-size: 12px; }
+.q-card { border: 2px solid var(--warn); border-radius: 12px; padding: 12px 14px; background: var(--panel); }
+.q-card .ap-body { margin: 6px 0; padding: 8px 10px; background: var(--tool-bg); border-radius: 8px; font-size: 13px; white-space: pre-wrap; word-break: break-all; max-height: 50vh; overflow: auto; }
+.q-card .ap-why { font-size: 13px; color: var(--muted); }
+.q-actions .btn.danger { color: var(--err); }
+.q-card.answered { border-color: var(--line); opacity: .85; }
+.q-card .q-read { float: right; margin: -4px -4px 0 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+.q-item + .q-item { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.q-head { display: inline-block; font-size: 12px; background: var(--warn); color: #fff; border-radius: 4px; padding: 0 6px; margin-bottom: 4px; }
+.q-text { font-weight: 600; margin-bottom: 8px; }
+.q-opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; cursor: pointer; }
+.q-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.q-opt input { margin-top: 5px; accent-color: var(--accent); }
+.q-opt .d { font-size: 13px; color: var(--muted); }
+.q-other { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.q-actions { display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end; }
+.q-answer { font-size: 14px; color: var(--muted); margin-top: 6px; }
+.btn { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 6px 14px; border-radius: 8px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.turn { font-size: 12px; color: var(--muted); text-align: center; display: flex; align-items: center; gap: 10px; }
+.turn::before, .turn::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.turn.bad { color: var(--err); }
+.notice { font-size: 13px; color: var(--muted); white-space: pre-wrap; border-left: 3px solid var(--line); padding: 2px 10px; word-break: break-word; }
+.notice.error { color: var(--err); border-color: var(--err); } .notice.warn { color: var(--warn); border-color: var(--warn); }
+.empty { color: var(--muted); text-align: center; margin-top: 30vh; }
+footer { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 16px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.footer-inner { max-width: 860px; margin: 0 auto; }
+.statusline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-height: 22px; margin-bottom: 6px; }
+.statusline .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.statusline .stop { border: 1px solid var(--err); color: var(--err); background: transparent; border-radius: 6px; padding: 0; width: 22px; height: 22px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.composer { display: flex; gap: 8px; align-items: flex-end; }
+textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font: inherit; background: var(--bg); color: var(--ink); max-height: 40vh; min-height: 74px; }
+textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); border-color: transparent; }
+/* 11-20 維護者：「輸入訊息的區域要節省空間，因此把送出跟停止變成圖示，這樣按鈕會變小」
+   再改：「把附檔的那個加號移到右邊，跟送出的紙飛機上下併排」
+   → 附圖與送出收成右邊一欄（.cbtns）。
+   11-20 維護者 再改：「送出的按鈕跟加號的按鈕大小一樣，而且不要畫成實心的。」
+   → 兩顆共用 .cbtns button 的同一份尺寸與外框（34×34、圓角 10、線框底色），
+     圖示一律改線條（stroke，fill:none），送出只用強調色的線條區分，不再是填滿的色塊；
+     輸入框的最小高度跟著這一欄（34+6+34=74），單行時兩邊才齊頭齊尾、不會有一邊凸出來。 */
+.cbtns { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.cbtns button { height: 34px; width: 34px; padding: 0; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); background: var(--bg); border-radius: 10px; }
+.cbtns button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.send { color: var(--accent); }
+/* 附圖：預覽列、附圖鈕、訊息裡的縮圖 */
+.attach { color: var(--muted); }
+.attach:disabled { opacity: .5; }
+.shelf { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 0 8px; }
+.shelf .chip { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.shelf .chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shelf .chip .x { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border: none; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 13px; line-height: 20px; padding: 0; }
+.shelf .chip.busy::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.35); }
+/* 文件附件：沒有縮圖，用檔名＋大小的長條（輸入區與對話區共用一組字樣） */
+.shelf .chip.doc { width: auto; max-width: 240px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 26px 0 8px; }
+.shelf .chip.doc .docname { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docicon { flex: 0 0 auto; }
+.docsize { font-size: 12px; color: var(--muted); flex: 0 0 auto; }
+.msg-user .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.msg-user .filechip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; font-size: 14px; }
+.msg-user .filechip .docname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-user .imgs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.msg-user .imgs img { max-width: 160px; max-height: 160px; border-radius: 10px; display: block; }
+footer.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
+/* 工作中只顯示一顆「思考中」（執行過程簡化成一個動畫）*/
+.think-pill { align-self: flex-start; display: inline-flex; gap: 8px; align-items: center; padding: 7px 14px; border-radius: 16px; background: var(--tool-bg); }
+.think-pill b { font-weight: 600; font-size: 14px; color: transparent; background-clip: text; -webkit-background-clip: text;
+  background-image: linear-gradient(90deg, var(--muted) 0%, var(--muted) 30%, var(--ink) 50%, var(--muted) 70%, var(--muted) 100%);
+  background-size: 260% 100%; animation: karaoke 1.9s linear infinite; }
+@keyframes karaoke { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+@media (prefers-reduced-motion: reduce) { .think-pill b { animation: none; color: var(--muted); } }
+/* 一則一則選取匯出 */
+.pickbar { display: flex; gap: 8px; align-items: center; padding: 6px 0 2px; flex-wrap: wrap; }
+.pickbar .btn.small { padding: 6px 10px; font-size: 13px; }
+/* 圖示鈕（12-02 維護者）：方形、線條圖示，風格和輸入區的加號／紙飛機一致 */
+.pickbar .btn.icon { width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.pickbar .btn.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pickbar .btn.icon svg path[d^="M4 9v6"] { fill: currentColor; }    /* 喇叭本體填滿才看得出是喇叭 */
+.pickbar .btn.icon.busy { color: var(--err); border-color: var(--err); }
+#log > *.sel { outline: 2px solid var(--pick); outline-offset: 2px; border-radius: 10px; }
+.send:disabled { opacity: .5; }
+#login { max-width: 360px; margin: 20vh auto 0; padding: 0 16px; display: none; }
+/* 訂閱 token：提示列＋對話框 */
+.token-banner { max-width: 860px; margin: 12px auto 0; padding: 10px 14px; border: 1px solid var(--warn); border-radius: 10px; background: var(--panel);
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.token-banner span { flex: 1; min-width: 200px; }
+dialog#tokenDlg, dialog#judgeDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog#tokenDlg::backdrop, dialog#judgeDlg::backdrop { background: rgba(0,0,0,.4); }
+#tokenDlg form, #judgeDlg form { padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+#tokenDlg h2, #judgeDlg h2 { font-size: 17px; margin: 0; }
+#tokenDlg h3.sub, #judgeDlg h3.sub { font-size: 14px; margin: 0 0 -4px; color: var(--muted); font-weight: 600; }
+#tokenDlg .st, #judgeDlg .st { font-size: 14px; padding: 8px 10px; border-radius: 8px; background: var(--tool-bg); }
+#tokenDlg .st.ok, #judgeDlg .st.ok { color: var(--ok); } #tokenDlg .st.bad, #judgeDlg .st.bad { color: var(--err); }
+#tokenDlg ol { margin: 0; padding-left: 20px; font-size: 14px; color: var(--muted); line-height: 1.7; }
+#tokenDlg code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; background: var(--tool-bg); padding: 1px 5px; border-radius: 4px; color: var(--ink); }
+#tokenDlg input, #tokenDlg textarea, #judgeDlg input, #judgeDlg textarea { width: 100%; font: 14px ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+#tokenDlg textarea { resize: none; line-height: 1.4; min-height: 40px; }   /* 授權碼欄用 textarea：不會被當成密碼欄位而擋貼上 */
+#tokenDlg h3 .who { color: var(--muted); font-size: 12px; margin-left: 6px; font-weight: 400; }
+.menu hr.sep { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }   /* 上面全域、下面 agent 相關（維護者 11-23） */
+.menu .sep-label { font-size: 12px; color: var(--muted); padding: 2px 10px 4px; }
+/* 選單每一項右邊的狀態字（12-02 維護者：「第一層也能呈現一些資訊」） */
+.menu button { display: flex; align-items: center; gap: 10px; }
+.menu button .mv { margin-left: auto; font-size: 12px; color: var(--muted); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu button .mv.on { color: var(--ok); } .menu button .mv.warn { color: var(--err); }
+/* 訂閱用量（12-02）：一行一個額度，標籤＋進度條＋「47% · 19:49」（重設時間） */
+.menu button.urow { gap: 8px; padding-top: 5px; padding-bottom: 5px; }
+.menu .urow .ul { flex: none; width: 3.4em; font-size: 13px; }
+.menu .urow .ubar { flex: 1; min-width: 56px; max-width: 160px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.menu .urow .ubar i { display: block; height: 100%; width: 0; background: var(--ok); border-radius: 3px; transition: width .3s; }
+.menu .urow .ubar i.hi { background: var(--warn); } .menu .urow .ubar i.full { background: var(--err); }
+.menu .urow .mv { max-width: none; flex: none; font-variant-numeric: tabular-nums; }
+
+#tokenDlg .row, #judgeDlg .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+/* 設定對話框的兩個頁籤與欄位列（12-02） */
+#judgeDlg .stabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin: 0 0 4px; }
+#judgeDlg .stab { border: 1px solid var(--line); border-bottom: none; border-radius: 10px 10px 0 0; background: var(--bg); color: var(--muted); padding: 7px 14px; position: relative; top: 1px; }
+#judgeDlg .stab.on { background: var(--panel); color: var(--ink); font-weight: 600; }
+#judgeDlg section { display: flex; flex-direction: column; gap: 10px; }
+#judgeDlg .srow { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#judgeDlg .srow > span:first-child { color: var(--muted); flex: 0 0 88px; }
+#judgeDlg .srow > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+#judgeDlg .srow input, #judgeDlg .srow select { flex: 1; min-width: 0; width: auto; }
+#judgeDlg .snote { margin: -4px 0 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+#tokenDlg .row .grow { flex: 1; }
+#tokenDlg .res { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+#tokenDlg .auth { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+#tokenDlg #authStep { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+#tokenDlg #authLink { font-weight: 600; color: var(--accent); }
+#tokenDlg .row input, #tokenDlg .row textarea { flex: 1; min-width: 180px; width: auto; }
+#tokenDlg details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+#tokenDlg details[open] { display: flex; flex-direction: column; gap: 8px; }
+#tokenDlg .note { font-size: 12px; color: var(--muted); margin: 0; }
+#tokenDlg section { display: flex; flex-direction: column; gap: 10px; padding: 10px 0 4px; border-top: 1px solid var(--line); }
+#tokenDlg code.bigcode { font-size: 20px; letter-spacing: 2px; padding: 3px 10px; user-select: all; }
+dialog#sessDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 18px; width: min(560px, calc(100vw - 32px)); }
+dialog#sessDlg::backdrop { background: rgba(0,0,0,.4); }
+#sessDlg h2 { font-size: 17px; margin: 0 0 10px; }
+#sessList { display: flex; flex-direction: column; gap: 6px; min-height: 120px; }
+#sessList button { display: flex; justify-content: space-between; gap: 10px; align-items: center; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); padding: 9px 10px; font-size: 14px; min-width: 0; }
+#sessList button:disabled { opacity: .5; }
+#sessList .st { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#sessList .sw { flex: none; font-size: 12px; color: var(--muted); }
+#sessDlg .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+#sessDlg .row .grow { flex: 1; text-align: center; font-size: 13px; color: var(--muted); }
+.tab.offline { opacity: .5; } .tab.offline .dot { background: transparent; border: 1px solid var(--muted); animation: none; }
+dialog#agentsDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog#agentsDlg::backdrop { background: rgba(0,0,0,.4); }
+#agentsDlg form { padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+#agentsDlg h2 { font-size: 17px; margin: 0; } #agentsDlg h3 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 600; }
+#agentsDlg .note { font-size: 12px; color: var(--muted); margin: 0; }
+#agentsDlg .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#agentsDlg .row .grow { flex: 1; }
+#agentsDlg input[type=text] { flex: 1; min-width: 150px; font: 14px system-ui, sans-serif; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+#agentsDlg label { font-size: 14px; display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+#agentsDlg .alist { display: flex; flex-direction: column; gap: 8px; }
+#agentsDlg .arow { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--tool-bg); flex-wrap: wrap; }
+#agentsDlg .arow .who { font-size: 12px; color: var(--muted); white-space: nowrap; }
+#agentsDlg .res { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+#agentsDlg .btn.danger { border-color: var(--err); color: var(--err); }
+dialog#notesDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog#notesDlg::backdrop { background: rgba(0,0,0,.4); }
+#notesDlg form { padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+#notesDlg h2 { font-size: 17px; margin: 0; }
+#notesDlg .pushbox { background: var(--tool-bg); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+#notesDlg .pushbox .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#notesDlg .pushbox .row:not(:has(button:not([hidden]))), #pushRes:empty { display: none; }
+#notesDlg form > .row { display: flex; justify-content: flex-end; }
+#notesList { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 55vh; }
+#notesList .note-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+#notesList .note-item.hl { border-color: var(--accent, #4a8cff); box-shadow: 0 0 0 2px rgba(74,140,255,.25); }
+#notesList .nt { font-weight: 600; display: flex; gap: 8px; align-items: baseline; }
+#notesList .nt span { flex: 1; }
+#notesList .nt time { font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+#notesList .nb { white-space: pre-wrap; word-break: break-word; margin-top: 6px; font-size: 14px; line-height: 1.55; }
+#notesList .ns { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.menu-btn.unread::after { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; margin-left: 2px; vertical-align: top; }
+#menu button .ndot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e5484d; margin-left: 6px; vertical-align: middle; }
+#toast { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 60; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.2); padding: 10px 14px; max-width: min(520px, calc(100vw - 32px)); font-size: 14px; cursor: pointer; }
+#toast b { display: block; margin-bottom: 2px; }
+#toast div { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+dialog#sshDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog#sshDlg::backdrop { background: rgba(0,0,0,.4); }
+/* 通用對話框：取代瀏覽器的 alert／confirm（維護者 2026-11-20：對話視窗一律用網頁形式）*/
+dialog#askDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; width: min(420px, calc(100vw - 32px)); }
+dialog#askDlg::backdrop { background: rgba(0,0,0,.45); }
+#askDlg form { margin: 0; padding: 18px 20px 16px; }
+#askDlg h2 { font-size: 16px; margin: 0 0 8px; }
+#askDlg .msg { margin: 0 0 16px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow-y: auto; }
+#askDlg .row { display: flex; gap: 8px; justify-content: flex-end; }
+#askDlg .btn.danger { border-color: var(--err); background: var(--err); color: #fff; }
+#sshDlg form { padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+#sshDlg h2 { font-size: 17px; margin: 0; }
+#sshDlg h3 { font-size: 14px; margin: 4px 0 -4px; color: var(--muted); font-weight: 600; }
+#sshDlg code, #sshDlg .cmd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; background: var(--tool-bg); padding: 1px 5px; border-radius: 4px; color: var(--ink); }
+#sshDlg .cmd { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; word-break: break-all; }
+#sshDlg .cmd span { flex: 1; }
+#sshDlg .keys { display: flex; flex-direction: column; gap: 6px; }
+#sshDlg .key { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--tool-bg); font-size: 13px; }
+#sshDlg .key .kinfo { flex: 1; min-width: 0; }
+#sshDlg .key .kname { font-weight: 600; overflow-wrap: anywhere; }
+#sshDlg .key .kfp { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#sshDlg textarea { width: 100%; min-height: 76px; font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); resize: vertical; }
+#sshDlg .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+#sshDlg .row .grow { flex: 1; }
+#sshDlg .res { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+#sshDlg details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+#sshDlg details[open] { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+#sshDlg ol { margin: 0; padding-left: 20px; line-height: 1.7; }
+#sshDlg .note { font-size: 12px; color: var(--muted); margin: 0; }
+#sshDlg .btn.small { padding: 4px 10px; font-size: 13px; }
+#login h1 { font-size: 20px; }
+#login input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--panel); color: var(--ink); margin-bottom: 10px; }
+#login .err { color: var(--err); font-size: 14px; min-height: 20px; }
+.conn { font-size: 12px; color: var(--err); }
+
+/* ── 語音（免持）模式 ── */
+/* 12-02 維護者：「底色如果是黑色，就是文字模式，如果是綠色就代表是語音模式。
+   那按住不放的時候，他變成是收音麥克風。」→ 底色就是模式：中性＝文字、綠＝語音、紅＝正在收音。
+   ★中性那一檔跟著主題（12-02 維護者：「白色系有一些地方太突兀」）：深色主題本來就是近黑，
+   淺色主題則是近白——整片純黑壓在白底介面上太跳，而且和旁邊的加號、紙飛機不同調。 */
+.voice-push { width: 44px; min-height: 74px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 12px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; transition: background .15s, transform .15s; }
+.voice-push svg { width: 18px; height: 18px; fill: currentColor; }
+.plogo { width: 16px; height: 16px; flex: none; fill: currentColor; }
+.plogo.claude { fill: #D97757; }
+.voice-push.on { background: #15803d; border-color: #15803d; color: #fff; }          /* 語音模式 */
+.voice-push.talking { background: #b91c1c; border-color: #b91c1c; color: #fff; transform: scale(1.06); }   /* 按著收音中 */
+textarea.voice-error { border-color: var(--err); color: var(--err); }
+/* 文字模式圈選後浮出的朗讀鈕（念完或停止就收起來） */
+#selSpeak { position: fixed; z-index: 40; border: none; border-radius: 999px; padding: 10px 15px; font-size: 15px; font-weight: 700;
+  background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.28); max-width: 70vw; white-space: nowrap; }
+#selSpeak[hidden] { display: none; }
+#selSpeak.stop { background: var(--err); }
+.conn.off { color: var(--err); font-weight: 700; }
+.msg-user .mic { opacity: .7; margin-right: 4px; }
+/* 下拉選單一律用網站自己的樣式（12-02 維護者：「walkie 的所有 drop-down menu 都要採用風格一致的網站 css」）：
+   瀏覽器的原生外觀在 Android 與桌機長得完全不一樣，而且底色不跟著深色主題走。
+   做法：appearance:none 把原生樣式關掉、自己畫箭頭（深淺色各一張，用變數換）、
+   邊框圓角與輸入框一致。★color-scheme 一定要設，不然**展開後的選項清單**還是系統淺色（手機上最明顯）。 */
+select {
+  appearance: none; -webkit-appearance: none;
+  font: inherit; color: var(--ink);
+  background-color: var(--bg);
+  background-image: var(--sel-arrow);
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 8px;
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 30px 8px 10px; line-height: 1.3; cursor: pointer;
+}
+select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 1px; border-color: transparent; }
+select:disabled { opacity: .55; cursor: default; }
+select option { background: var(--panel); color: var(--ink); }
+select.chip { border-radius: 999px; padding: 3px 26px 3px 12px; font-size: 13px;
+  /* .chip 用 background 簡寫，會把圖、不重複、大小全部清掉，所以整組都要再指一次 */
+  background-color: transparent; background-image: var(--sel-arrow);
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 10px 7px; }
+</style>
+</head>
+<body>
+<div id="login">
+  <h1>{{APP_NAME}}</h1>
+  <p style="color:var(--muted)">請用 Google 帳號登入</p>
+  <div id="gBtn" style="min-height:44px"></div>
+  <div class="err" id="loginErr"></div>
+  <div class="install-box" id="installLogin"></div>
+</div>
+<header id="hdr" hidden>
+  <img class="app-logo" id="appLogo" src="icons/logo.png?v={{ICON_V}}" alt="{{APP_NAME}}" title="{{APP_NAME}}" width="30" height="30">
+  <div class="tabs" id="tabs"></div>
+  <span class="conn" id="conn"></span>
+  <button class="upd-btn" id="updBtn" hidden title="伺服器有新版，點一下重新載入（對話與草稿都會保留）">更新版本</button>
+  <button class="menu-btn" id="menuBtn" aria-label="選單">⋯</button>
+</header>
+<div class="menu" id="menu" hidden>
+  <!-- 12-02 維護者：「第一層就可以進行所有功能的列出，就是之前那樣比較好，只是重新整理合併一下」
+       「我希望第一層也能呈現一些資訊」→ 單層選單，每一項右邊直接寫出目前狀態，
+       只有真的需要填表的（改名、新增 agent、金鑰、通知、SSH）才開對話框。 -->
+  <div class="sep-label" id="menuAgentLabel">目前 agent</div>
+  <!-- 12-02 維護者：「右上角選項裡面加上 agent 的週／5 小時使用量」；點一下重新查詢 -->
+  <button data-act="usage" class="urow" id="u5Row" hidden><span class="ul">5 小時</span><span class="ubar"><i id="u5Bar"></i></span><span class="mv" id="u5Val">…</span></button>
+  <button data-act="usage" class="urow" id="u7Row" hidden><span class="ul">本週</span><span class="ubar"><i id="u7Bar"></i></span><span class="mv" id="u7Val">…</span></button>
+  <button data-act="perm" id="permBtn">執行權限<span class="mv" id="permVal"></span></button>
+  <button data-act="restart">重新啟動程序<span class="mv">保留對話</span></button>
+  <button data-act="new">開新對話<span class="mv">清空記憶</span></button>
+  <button data-act="sessions" id="sessBtn" hidden>接續筆電的對話</button>
+  <button data-act="agents" id="agentsBtn" hidden>改名／新增／刪除 agent</button>
+  <button data-act="token" id="tokenBtn" hidden>訂閱登入<span class="mv" id="tokenVal"></span></button>
+  <hr class="sep">
+  <div class="sep-label">這台機器</div>
+  <button data-act="judge" id="judgeBtn" hidden>語音判斷模型<span class="mv" id="judgeVal"></span></button>
+  <button data-act="notes" id="notesBtn">通知<span class="mv" id="notesVal"></span></button>
+  <button data-act="ssh" id="sshBtn" hidden>SSH 金鑰</button>
+  <button data-act="theme">外觀<span class="mv" id="themeVal"></span></button>
+  <button data-act="tools" id="toolsBtn">執行細節<span class="mv" id="toolsVal"></span></button>
+  <div class="install-box" id="installMenu"></div>
+  <button data-act="admin" id="adminBtn" hidden>管理介面</button>
+  <hr class="sep">
+  <button data-act="reload">重新整理畫面</button>
+  <button data-act="logout">登出</button>
+  <div class="info" id="menuInfo"></div>
+  <div class="info" id="verInfo"></div>
+</div>
+</div>
+<dialog id="sessDlg"><h2>接續筆電的對話</h2><div id="sessList"></div>
+  <div class="row"><button type="button" class="btn" id="sessPrev">上一頁</button><span class="grow" id="sessPg"></span><button type="button" class="btn" id="sessNext">下一頁</button><button type="button" class="btn" id="sessClose">關閉</button></div></dialog>
+<button id="selSpeak" hidden aria-live="polite"></button>
+<div id="voice" hidden><div id="vLog"></div><div id="vHeard"></div></div>
+<main id="main" hidden>
+  <div class="token-banner" id="tokenBanner" hidden><span id="tokenBannerTxt">尚未登入，你的 agent 沒辦法回覆。</span><button class="btn primary" id="tokenBannerBtn">登入</button></div>
+  <div id="log"></div>
+</main>
+<dialog id="tokenDlg">
+  <form method="dialog" id="tokenForm">
+    <h2>訂閱登入</h2>
+    <p class="note">每個 agent 用你自己的訂閱：Claude Code 登入 Claude.ai，Codex 登入 ChatGPT。憑證只存在你自己的家目錄（只有你的帳號讀得到），用量算在你自己的訂閱。</p>
+    <section id="secClaude" hidden>
+      <h3 class="sub">Claude Code<span class="who" id="secClaudeWho"></span></h3>
+      <div class="st" id="tokenSt">讀取中…</div>
+      <div class="auth" id="authBox">
+        <button type="button" class="btn primary" id="authStart">取得登入連結</button>
+        <div id="authStep" hidden>
+          <ol>
+            <li><a id="authLink" href="#" target="_blank" rel="noopener noreferrer">開啟 Claude 登入頁 ↗</a>，用你自己的 Claude 帳號（Pro／Max 訂閱）登入，按「授權」</li>
+            <li>授權頁會顯示一串授權碼，複製後貼到下面，按「完成登入」</li>
+          </ol>
+          <div class="row">
+            <textarea id="authCode" rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="貼上授權碼" aria-label="授權碼" data-lpignore="true" data-1p-ignore></textarea>
+            <button type="button" class="btn" id="authPaste" title="從剪貼簿貼上">貼上</button>
+            <button type="button" class="btn primary" id="authDone">完成登入</button>
+          </div>
+          <p class="note">在授權頁按「複製」後回來按「貼上」就好（手機長按貼不上也用這顆）；整段回呼網址貼進來也可以。連結 10 分鐘內有效，只能用一次；過期就再按一次「取得登入連結」。</p>
+        </div>
+      </div>
+      <div class="res" id="tokenRes"></div>
+      <div class="row"><button type="button" class="btn" id="tokenTest">測試</button></div>
+    </section>
+    <section id="secCodex" hidden>
+      <h3 class="sub">Codex（ChatGPT）<span class="who" id="secCodexWho"></span></h3>
+      <div class="st" id="cdxSt">讀取中…</div>
+      <div class="auth" id="cdxBox">
+        <button type="button" class="btn primary" id="cdxStart">取得登入連結</button>
+        <div id="cdxStep" hidden>
+          <ol>
+            <li>一次性代碼 <code class="bigcode" id="cdxCode">…</code> <button type="button" class="btn small" id="cdxCopy">複製代碼</button>（點下面的連結時也會自動複製）</li>
+            <li><a id="cdxLink" href="#" target="_blank" rel="noopener noreferrer">開啟 ChatGPT 裝置登入頁 ↗</a>（新分頁），用你自己的 ChatGPT 帳號（Plus／Pro／Team）登入，在第一格長按「貼上」，按「繼續」再按「同意」</li>
+          </ol>
+          <p class="note" id="cdxHint">那一頁要的是這 9 個字元，連字號不用輸入。手機 App 開的分頁會蓋住這個畫面，所以點連結時代碼已經先複製好了；有開推播的話代碼也會推到通知列。看到「安全性警告」是正常的，這組代碼確實是你自己從這裡發起的。</p>
+          <p class="note" id="cdxWait">等你在網頁完成，這裡會自動更新（代碼 15 分鐘內有效）。</p>
+        </div>
+      </div>
+      <div class="res" id="cdxRes"></div>
+      <div class="row"><button type="button" class="btn" id="cdxTest">測試</button></div>
+    </section>
+    <div class="st" id="tokenNone" hidden>你的帳號沒有任何 agent，不用登入。</div>
+    <p class="note" id="tokenNote">完成登入後會自動做一次實際驗證。</p>
+    <div class="row">
+      <span class="grow"></span>
+      <button type="button" class="btn" id="tokenClose">關閉</button>
+    </div>
+  </form>
+</dialog>
+<!-- 語音快速判斷器設定（12-02 維護者：右上角要看得到也改得動）。只有管理員看得到；金鑰只進後端，不回明文。 -->
+<dialog id="judgeDlg">
+  <form method="dialog">
+    <h2>語音判斷模型</h2>
+    <h3 class="sub">整台的預設執行權限</h3>
+    <div class="st" id="permSt">讀取中…</div>
+    <div class="row" style="justify-content:flex-start">
+      <label style="font-size:14px"><input type="radio" name="perm" value="ask" style="width:auto"> 每次問我</label>
+      <label style="font-size:14px"><input type="radio" name="perm" value="full" style="width:auto"> 全開，不要問</label>
+    </div>
+    <p class="snote" id="permWarn"></p>
+    <h3 class="sub">判斷模型</h3>
+    <div class="st" id="judgeSt">讀取中…</div>
+    <p class="snote">語音模式用它判斷：短句是不是指令、口語回答對到哪個選項、回覆要不要改寫。沒設金鑰就自動關閉，全部退回規則判斷。</p>
+    <label style="font-size:14px">模型<input id="judgeModel" placeholder="typesafe-ai/jev" autocomplete="off"></label>
+    <label style="font-size:14px">端點（https）<input id="judgeUrl" placeholder="https://…" autocomplete="off"></label>
+    <label style="font-size:14px">金鑰<input id="judgeKey" autocomplete="off"></label>
+    <div class="row">
+      <button type="button" class="btn" id="judgeToggle">停用</button>
+      <span class="grow"></span>
+      <button type="button" class="btn primary" id="judgeSave">儲存</button>
+      <button class="btn" value="close">關閉</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="agentsDlg">
+  <form method="dialog" id="agentsForm">
+    <h2>agent 設定<span class="who" id="agentsWho"></span></h2>
+    <p class="note">改名或刪除都只針對目前選定的這個 agent（要改別的，先切到它的分頁）。</p>
+    <div class="alist" id="agentsList"></div>
+    <div id="agentsAddBox">
+      <h3>新增另一個 agent</h3>
+      <p class="note">新增的 agent 用你自己的訂閱，先在「訂閱token」登入對應的服務（Claude Code → Claude.ai，Codex → ChatGPT）。</p>
+      <div class="row">
+        <label><input type="radio" name="agProv" value="claude" checked> Claude Code</label>
+        <label><input type="radio" name="agProv" value="codex"> Codex（ChatGPT）</label>
+      </div>
+      <div class="row"><input id="agName" type="text" maxlength="40" autocomplete="off" placeholder="名稱（可留空）" aria-label="新 agent 的名稱"><button type="button" class="btn primary" id="agAdd">新增</button></div>
+      <p class="note" id="agQuota"></p>
+    </div>
+    <div class="res" id="agentsRes"></div>
+    <div class="row"><span class="grow"></span><button type="button" class="btn" id="agentsClose">關閉</button></div>
+  </form>
+</dialog>
+<dialog id="notesDlg">
+  <form method="dialog">
+    <h2>通知</h2>
+    <div class="pushbox">
+      <div id="pushSt">讀取中…</div>
+      <div class="row">
+        <button type="button" class="btn primary" id="pushOn" hidden>在這台裝置開啟推播</button>
+        <button type="button" class="btn" id="pushTest" hidden>送一則測試</button>
+        <button type="button" class="btn" id="pushOff" hidden>關閉這台的推播</button>
+      </div>
+      <div class="note" id="pushRes"></div>
+    </div>
+    <div id="notesList"></div>
+    <div class="row"><span class="grow"></span><button type="button" class="btn" id="notesClose">關閉</button></div>
+  </form>
+</dialog>
+<dialog id="askDlg">
+  <form method="dialog">
+    <h2 id="askTitle" hidden></h2>
+    <p class="msg" id="askMsg"></p>
+    <div class="row">
+      <button type="button" class="btn" id="askNo" hidden>取消</button>
+      <button type="button" class="btn primary" id="askYes">知道了</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="imageDlg"><div class="image-view"><button type="button" class="image-close" id="imageClose" aria-label="關閉圖片">×</button><img id="imageView" alt=""><div class="image-caption" id="imageCaption"></div></div></dialog>
+<div id="toast" hidden><b id="toastT"></b><div id="toastB"></div></div>
+<dialog id="sshDlg">
+  <form method="dialog" id="sshForm">
+    <h2>SSH 金鑰</h2>
+    <div class="note" id="sshIntro">讀取中…</div>
+    <div class="cmd" id="sshCmdBox" hidden><span id="sshCmd"></span><button type="button" class="btn small" id="sshCopy">複製</button></div>
+    <h3 id="sshListTitle">我的公鑰</h3>
+    <div class="keys" id="sshKeys"></div>
+    <div id="sshAddBox">
+      <h3>新增公鑰</h3>
+      <textarea id="sshKeyIn" spellcheck="false" autocomplete="off" placeholder="貼上 .pub 檔的整行內容，例如 ssh-ed25519 AAAAC3Nza… 你的名字@電腦"></textarea>
+      <div class="row" style="margin-top:8px"><span class="grow note" id="sshCount"></span><button type="button" class="btn primary" id="sshAdd">加入</button></div>
+    </div>
+    <details id="sshHelp">
+      <summary>還沒有金鑰？怎麼產生</summary>
+      <ol>
+        <li>Windows 開「PowerShell」、Mac 開「終端機」，輸入 <code>ssh-keygen -t ed25519 -C "你的名字"</code>，一路按 Enter（要不要設密語自己決定）</li>
+        <li>顯示公鑰：Windows <code>type $env:USERPROFILE\.ssh\id_ed25519.pub</code>，Mac <code>cat ~/.ssh/id_ed25519.pub</code></li>
+        <li>把那一整行（ssh-ed25519 開頭）貼到上面，按「加入」。<b>只貼 .pub 的公鑰</b>；沒有 .pub 的那個是私鑰，不要給任何人</li>
+      </ol>
+    </details>
+    <p class="note" id="sshNote">加入後馬上可以連，用的是你自己的帳號（只能動你自己的家目錄）。每人最多 3 把；換電腦或不用了請刪掉。連線紀錄管理員看得到。</p>
+    <div class="res" id="sshRes"></div>
+    <div class="row"><span class="grow"></span><button type="button" class="btn" id="sshClose">關閉</button></div>
+  </form>
+</dialog>
+<footer id="ftr" hidden>
+  <div class="footer-inner">
+    <div class="statusline">
+      <span class="dot" id="sDot"></span><span class="grow" id="sText"></span>
+      <button class="stop" id="stopBtn" hidden title="停止這一輪" aria-label="停止"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg></button>
+    </div>
+    <div class="pickbar" id="pickbar" hidden>
+      <span class="grow" id="pickCount">已選 0 則</span>
+      <!-- 12-02 維護者：「朗讀改成圖示，複製也改成圖示，取消也改成圖示，下載改成分享，
+           也就是可以轉傳到其他的應用程式，像 line」。全選他沒提，留文字（圖示認不出來）。 -->
+      <button type="button" class="btn small" id="pickAll">全選</button>
+      <button type="button" class="btn small icon" id="pickSpeak" title="朗讀" aria-label="朗讀"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+      <button type="button" class="btn small icon" id="pickCopy" title="複製" aria-label="複製"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5.5 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v.5"/></svg></button>
+      <button type="button" class="btn small icon" id="pickShare" title="分享（傳到 LINE 等 App）" aria-label="分享"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V4"/><path d="M8.5 7.5 12 4l3.5 3.5"/><path d="M5.5 12.5v6a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-6"/></svg></button>
+      <button type="button" class="btn small icon" id="pickCancel" title="取消選取" aria-label="取消選取"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/></svg></button>
+    </div>
+    <div class="shelf" id="shelf" hidden></div>
+    <div class="composer">
+      <button class="voice-push" id="voiceBtn" type="button" title="按住說話" aria-label="按住說話"><svg viewBox="0 0 384 512" aria-hidden="true"><path d="M192 0C139 0 96 43 96 96l0 128c0 53 43 96 96 96s96-43 96-96l0-128c0-53-43-96-96-96zM48 184c0-13.3-10.7-24-24-24S0 170.7 0 184l0 40c0 97.9 73.3 178.7 168 190.5l0 49.5-48 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l144 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-48 0 0-49.5c94.7-11.8 168-92.6 168-190.5l0-40c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 40c0 79.5-64.5 144-144 144S48 303.5 48 224l0-40z"/></svg></button>
+      <textarea id="input" rows="1" placeholder="輸入訊息，Enter 送出、Shift+Enter 換行"></textarea>
+      <!-- 11-20 維護者：「把附檔的那個加號移到右邊，跟送出的紙飛機上下併排，兩個圖示按鈕，用一樣的風格畫出」 -->
+      <div class="cbtns">
+        <button class="attach" id="attachBtn" type="button" title="附加檔案（圖片或文件，也可以直接貼上或拖進來）" aria-label="附加檔案"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="send" id="sendBtn" title="送出（Enter）" aria-label="送出"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M4 20.2 20.5 12 4 3.8v6.6L14 12 4 13.6z"/></svg></button>
+      </div>
+    </div>
+    <input type="file" id="fileIn" multiple hidden>
+  </div>
+</footer>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+// 標頭 logo 載不到就換成一般圖示，不要破圖（頁面剛好在換檔與重啟之間載入時，logo.png 會拿到 404）
+{ const lg = document.getElementById('appLogo');
+  const fb = () => { if (lg && !lg.dataset.fb) { lg.dataset.fb = '1'; lg.src = 'icons/icon-192.png?v={{ICON_V}}'; } };
+  if (lg) { lg.addEventListener('error', fb); if (lg.complete && !lg.naturalWidth) fb(); } }
+const STATUS_TEXT = { stopped: '待命（程序未啟動，送訊息時自動啟動）', starting: '啟動中…', idle: '閒置', working: '工作中…', waiting: '等你回答問題', error: '錯誤' };
+let agents = [], current = null, items = [], status = 'stopped', detail = '', es = null, workStart = 0, userEmail = '', userHome = '', thinkLine = '';
+let showTools = false;              // 對話區要不要列出工具卡片（預設只顯示一顆「思考中」）
+try { showTools = localStorage.getItem('aw-tools') === '1'; } catch {}
+const picked = new Set();           // 被點起來要匯出的 item id
+const els = new Map();              // item id → DOM 元素
+const typing = new Map();           // item id → { el, shown }（打字機播放進度）
+
+try { const t = localStorage.getItem('aw-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+
+// ── API ──
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin',
+    headers: body ? { 'Content-Type': 'application/json', 'X-Agent-Web': '1' } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  const j = await r.json().catch(() => ({}));
+  // HTTP/2 沒有 reason phrase（statusText 永遠是空字串），非 JSON 的錯誤（例如 nginx 自己回的 413 HTML）
+  // 不自己造句就會變成「送出失敗：」後面一片空白
+  if (!r.ok) throw new Error(j.error || (r.status === 413 ? '檔案太大，伺服器拒收' : `HTTP ${r.status}`));
+  return j;
+}
+
+function showLogin() {
+  if (es) { es.close(); es = null; }
+  $('#login').style.display = 'block';
+  for (const id of ['#hdr', '#main', '#ftr']) $(id).hidden = true;
+  initGoogle();
+}
+
+// ── Google 登入（GIS）──
+let gisLoading = null;
+function loadGis() {
+  return gisLoading ||= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = resolve; s.onerror = () => { gisLoading = null; reject(new Error('載入 Google 登入失敗')); };
+    document.head.appendChild(s);
+  });
+}
+async function initGoogle() {
+  $('#loginErr').textContent = '';
+  try {
+    const { googleClientId } = await (await fetch('api/config', { credentials: 'same-origin' })).json();
+    await loadGis();
+    google.accounts.id.initialize({ client_id: googleClientId, callback: onGoogleCred, auto_select: true });
+    const dark = (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+    $('#gBtn').innerHTML = '';
+    google.accounts.id.renderButton($('#gBtn'), { theme: dark ? 'filled_black' : 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'zh-TW' });
+  } catch (err) { $('#loginErr').textContent = err.message; }
+}
+async function onGoogleCred(resp) {
+  $('#loginErr').textContent = '';
+  try {
+    const r = await fetch('api/auth/google', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Web': '1' }, body: JSON.stringify({ id_token: resp.credential }) });
+    if (!r.ok) { $('#loginErr').textContent = (await r.json().catch(() => ({}))).error || '登入失敗'; return; }
+    boot().then(voiceShortcut).then(consumeShare);
+  } catch { $('#loginErr').textContent = '連不上伺服器'; }
+}
+
+let tokenAvail = false, agentsAvail = false, sshAvail = false, canFull = false;
+async function boot() {
+  let viewer, email, home, admin, needsToken, needs, runAs, keyAdmin;
+  try { ({ agents, viewer, email, home, admin, needsToken, needs, runAs, keyAdmin } = await api('api/agents')); } catch { return; }
+  userEmail = email || ''; userHome = home || '';
+  $('#adminBtn').hidden = !(admin || viewer || keyAdmin); $('#adminBtn').textContent = admin ? '管理介面' : viewer ? '管理介面（唯讀）' : '金鑰管理';
+  tokenAvail = !!(email && home && agents.some(a => a.provider === 'claude'));   // 設定對話框用它決定要不要給「訂閱登入」那一列
+  $('#judgeBtn').hidden = false;         // 設定人人都能開；整台那半邊只有管理員改得動
+  setTokenBanner(needsToken, needs || []);
+  agentsAvail = !!home;
+  canFull = !!(admin || runAs);                     // 全開：管理員，或以自己 Linux 帳號執行的人（後端同一條規則）
+  sshAvail = !!(email && home && runAs);            // 只有同事（以自己 Linux 帳號執行）有；服務帳號（服務帳號）不顯示（維護者 11-12）
+  // 管理員自己沒有 agent 時直接去管理介面
+  if (!agents.length) { if (admin) location.href = 'admin'; else showLogin(); return; }
+  $('#login').style.display = 'none';
+  paintToolsBtn();
+  for (const id of ['#hdr', '#main', '#ftr']) $(id).hidden = false;
+  let want = location.hash.slice(1);
+  try { want ||= localStorage.getItem('aw-agent'); } catch {}
+  select(agents.find(a => a.id === want) ? want : agents[0].id);
+  refreshUnread();
+  if (/^#notes/.test(location.hash)) openNotes(location.hash.split('=')[1]);
+}
+
+// 產品 logo（Font Awesome Free 7.2.0 brands，CC BY 4.0）：分頁只放 logo＋暱稱，省空間
+const LOGOS = { claude: "M100.4 340.5l100.7-56.5 1.7-4.9-1.7-2.7-4.9 0-16.8-1-57.5-1.6-49.9-2.1-48.3-2.6-12.2-2.6-11.4-15 1.2-7.5 10.2-6.9 14.7 1.3c18.9 1.3 45.9 3.1 81 5.6l35.2 2.1 52.2 5.4 8.3 0 1.2-3.4-2.8-2.1-2.2-2.1-50.3-34.1-54.4-36-28.5-20.7-15.4-10.5-7.8-9.8-3.4-21.5 14-15.4 18.8 1.3 4.8 1.3 19 14.7 40.7 31.5 53.1 39.1 7.8 6.5 3.1-2.2 .4-1.6-3.5-5.8-28.9-52.2-30.8-53.1-13.7-22-3.6-13.2c-1.3-5.4-2.2-10-2.2-15.5l15.9-21.6 8.8-2.8 21.2 2.8 8.9 7.8 13.2 30.2 21.4 47.5 33.2 64.6 9.7 19.2 5.2 17.8 1.9 5.4 3.4 0 0-3.1 2.7-36.4 5-44.7 4.9-57.5 1.7-16.2 8-19.4 15.9-10.5 12.4 5.9 10.2 14.7-1.4 9.5-6.1 39.5-11.9 61.9-7.8 41.5 4.5 0 5.2-5.2 21-27.8 35.2-44.1 15.5-17.5 18.1-19.3 11.6-9.2 22 0 16.2 24.1-7.3 24.9-22.7 28.7-18.8 24.4-27 36.3-16.8 29 1.6 2.3 4-.4 60.9-13 32.9-5.9 39.3-6.7 17.8 8.3 1.9 8.4-7 17.2-42 10.4-49.2 9.8-73.3 17.3-.9 .7 1 1.3 33 3.1 14.1 .8 34.6 0 64.4 4.8 16.8 11.1 10.1 13.6-1.7 10.4-25.9 13.2c-15.5-3.7-54.4-12.9-116.6-27.7l-28-7-3.9 0 0 2.3 23.3 22.8 42.7 38.6 53.5 49.8 2.7 12.3-6.9 9.7-7.3-1-47-35.4-18.1-15.9-41.1-34.6-2.7 0 0 3.6 9.5 13.9 50 75.2 2.6 23-3.6 7.5-13 4.5-14.2-2.6-29.3-41.1-30.2-46.3-24.4-41.5-3 1.7-14.4 154.8-6.7 7.9-15.5 5.9-13-9.8-6.9-15.9 6.9-31.5 8.3-41.1 6.7-32.7 6.1-40.6 3.6-13.5-.2-.9-3 .4-30.6 42-46.5 62.9-36.8 39.4-8.8 3.5-15.3-7.9 1.4-14.1 8.5-12.6 50.9-64.8 30.7-40.2 19.8-23.2-.1-3.4-1.2 0-135.3 87.8-24.1 3.1-10.4-9.7 1.3-15.9 4.9-5.2 40.7-28-.1 .1 0 .1z", codex: "M196.4 185.8l0-48.6c0-4.1 1.5-7.2 5.1-9.2l97.8-56.3c13.3-7.7 29.2-11.3 45.6-11.3 61.4 0 100.4 47.6 100.4 98.3 0 3.6 0 7.7-.5 11.8L343.3 111.1c-6.1-3.6-12.3-3.6-18.4 0L196.4 185.8zM424.7 375.2l0-116.2c0-7.2-3.1-12.3-9.2-15.9L287 168.4 329 144.3c3.6-2 6.7-2 10.2 0L437 200.7c28.2 16.4 47.1 51.2 47.1 85 0 38.9-23 74.8-59.4 89.6l0 0zM166.2 272.8l-42-24.6c-3.6-2-5.1-5.1-5.1-9.2l0-112.6c0-54.8 42-96.3 98.8-96.3 21.5 0 41.5 7.2 58.4 20L175.4 108.5c-6.1 3.6-9.2 8.7-9.2 15.9l0 148.5 0 0zm90.4 52.2l-60.2-33.8 0-71.7 60.2-33.8 60.2 33.8 0 71.7-60.2 33.8zm38.7 155.7c-21.5 0-41.5-7.2-58.4-20l100.9-58.4c6.1-3.6 9.2-8.7 9.2-15.9l0-148.5 42.5 24.6c3.6 2 5.1 5.1 5.1 9.2l0 112.6c0 54.8-42.5 96.3-99.3 96.3l0 0zM173.8 366.5L76.1 310.2c-28.2-16.4-47.1-51.2-47.1-85 0-39.4 23.6-74.8 59.9-89.6l0 116.7c0 7.2 3.1 12.3 9.2 15.9l128 74.2-42 24.1c-3.6 2-6.7 2-10.2 0zm-5.6 84c-57.9 0-100.4-43.5-100.4-97.3 0-4.1 .5-8.2 1-12.3l100.9 58.4c6.1 3.6 12.3 3.6 18.4 0l128.5-74.2 0 48.6c0 4.1-1.5 7.2-5.1 9.2l-97.8 56.3c-13.3 7.7-29.2 11.3-45.6 11.3l0 0zm127 60.9c62 0 113.7-44 125.4-102.4 57.3-14.9 94.2-68.6 94.2-123.4 0-35.8-15.4-70.7-43-95.7 2.6-10.8 4.1-21.5 4.1-32.3 0-73.2-59.4-128-128-128-13.8 0-27.1 2-40.4 6.7-23-22.5-54.8-36.9-89.6-36.9-62 0-113.7 44-125.4 102.4-57.3 14.8-94.2 68.6-94.2 123.4 0 35.8 15.4 70.7 43 95.7-2.6 10.8-4.1 21.5-4.1 32.3 0 73.2 59.4 128 128 128 13.8 0 27.1-2 40.4-6.7 23 22.5 54.8 36.9 89.6 36.9z" };
+const PRODUCT = { claude: 'Claude Code', codex: 'Codex' };
+function logoSvg(a) {
+  const d = LOGOS[a.provider]; if (!d) return '';
+  return `<svg class="plogo ${a.provider}" viewBox="0 0 512 512" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+const nick = a => a.name.split(/\s+/)[0];
+
+function renderTabs() {
+  const box = $('#tabs'); box.textContent = '';
+  for (const a of agents) {
+    const b = document.createElement('button');
+    b.className = 'tab' + (a.id === current ? ' active' : '') + (a.remote && !a.online ? ' offline' : '');
+    b.innerHTML = `<span class="dot ${a.status}"></span>` + logoSvg(a);
+    b.append(LOGOS[a.provider] ? nick(a) : a.name);
+    b.title = a.remote ? `${a.name} · ${a.online ? '在線' : '不在線'}` : `${a.name} · ${a.model || ''}`;
+    b.setAttribute('aria-label', `${nick(a)} ${PRODUCT[a.provider] || a.provider}`);
+    b.onclick = () => {
+      if (a.id === current) return;
+      select(a.id);
+    };
+    box.append(b);
+  }
+  if (typeof V !== 'undefined' && V.on) renderVoiceAgents();
+}
+
+function select(id) {
+  current = id;
+  location.hash = id;
+  try { localStorage.setItem('aw-agent', id); } catch {}
+  renderTabs();
+  connect();
+  try { $('#input').value = sessionStorage.getItem('aw-draft-' + id) || ''; autosize(); } catch {}
+  clearImages();          // 還沒送出的附圖不要跟去別的 agent
+  exitPick();
+}
+
+// ── SSE ──
+function connect() {
+  if (es) es.close();
+  $('#log').textContent = ''; els.clear(); typing.clear();
+  es = new EventSource('api/events?agent=' + encodeURIComponent(current));
+  es.onopen = () => { $('#conn').textContent = ''; checkUpdate(); };   // 斷線重連（常是伺服器重啟＝部署）後馬上查
+  es.onerror = async () => {
+    if (!navigator.onLine) { paintNet(); return; }   // 斷網的顯示交給 paintNet（講得更明確）
+    $('#conn').textContent = '連線中斷，重連中…';
+    try { await api('api/agents'); } catch {}
+  };
+  es.onmessage = e => handle(JSON.parse(e.data));
+}
+
+function handle(ev) {
+  switch (ev.type) {
+    case 'agents': agents = ev.agents; renderTabs(); break;
+    case 'notification': onNote(ev.note); break;
+    case 'snapshot': {
+      items = ev.items; $('#log').textContent = ''; els.clear(); typing.clear();
+      const last = items[items.length - 1];
+      thinkLine = last && last.t === 'thinking' && !last.done ? thinkSummary(last.text) : '';
+      for (const it of items) renderItem(it, false);
+      if (!items.length) $('#log').innerHTML = '<div class="empty">還沒有對話，送一則訊息開始。</div>';
+      setStatus(ev.agent.status, ev.agent.detail);
+      updateMenuInfo(ev.agent);
+      scrollBottom(true);
+      voiceOnSnapshot();
+      break;
+    }
+    case 'status': setStatus(ev.status, ev.detail); voiceOnStatus(); break;
+    case 'item': {
+      items.push(ev.item);
+      // 思考過程不放進對話區（不要把畫面捲掉），只在狀態列顯示一行
+      if (ev.item.t === 'thinking') { thinkLine = thinkSummary(ev.item.text); paintStatus(); break; }
+      if (thinkLine) { thinkLine = ''; paintStatus(); }
+      $('#log .empty')?.remove();
+      renderItem(ev.item, true); scrollBottom(); voiceOnItem(ev.item); break;
+    }
+    case 'delta': {
+      const it = items.findLast(x => x.id === ev.id); if (!it) break;
+      it.text = (it.text || '') + ev.text;
+      if (it.t === 'thinking') { thinkLine = thinkSummary(it.text); paintStatus(); break; }
+      kickTyping(it); break;
+    }
+    case 'patch': {
+      const it = items.findLast(x => x.id === ev.id); if (!it) break;
+      Object.assign(it, ev.fields);
+      if (it.t === 'thinking') { if ('text' in ev.fields) { thinkLine = thinkSummary(it.text); paintStatus(); } break; }
+      if (it.t === 'text') { if ('text' in ev.fields) kickTyping(it); else finishIfCaughtUp(it); }
+      else renderItem(it, true);
+      if (it.t === 'question' && it.answer) voiceOnAnswered(it);
+      break;
+    }
+  }
+}
+
+// 12-02：這一項右邊有狀態字（#toolsVal），所以不能整個換掉 textContent，標題固定、狀態由 paintMenuAgent 寫
+function paintToolsBtn() { const v = $('#toolsVal'); if (v) { v.textContent = showTools ? '顯示中' : '隱藏'; v.className = 'mv' + (showTools ? ' on' : ''); } }
+
+function updateMenuInfo(a) {
+  $('#menuInfo').textContent = `${a.provider} · ${a.model || '預設模型'}\ncwd ${a.cwd}\nsession ${a.sessionId || '（尚未建立）'}${userEmail ? `\n登入 ${userEmail}${userHome ? `（家目錄 ${userHome}）` : ''}` : ''}`;
+  $('#menuInfo').style.whiteSpace = 'pre-wrap';
+}
+
+// ── 狀態列 ──
+function setStatus(s, d) {
+  if (s === 'working' && status !== 'working') workStart = Date.now();
+  status = s; detail = d || '';
+  const a = agents.find(x => x.id === current); if (a) { a.status = s; renderTabs(); }
+  paintStatus();
+}
+// 思考內容摘成一行：取最後一個粗體小標（Claude／Codex 的思考摘要常是「**小標**」開頭），沒有就取最後一句
+function thinkSummary(text) {
+  const src = String(text || '');
+  const heads = [...src.matchAll(/\*\*([^*\n]{2,80})\*\*/g)];
+  let line = heads.length ? heads[heads.length - 1][1] : '';
+  if (!line) {
+    const parts = src.replace(/\*\*/g, '').split(/(?<=[。！？.!?])\s*|\n+/).map(x => x.trim()).filter(Boolean);
+    line = parts[parts.length - 1] || '';
+  }
+  return line.trim() || '思考中…';
+}
+function paintStatus() {
+  $('#sDot').className = 'dot ' + status;
+  let t = (status === 'working' || status === 'starting') && thinkLine ? '💭 ' + thinkLine : (detail || STATUS_TEXT[status] || status);
+  if (status === 'working' && workStart) t += `　${Math.round((Date.now() - workStart) / 1000)}s`;
+  $('#sText').textContent = t; $('#sText').title = t;
+  $('#stopBtn').hidden = !(status === 'working' || status === 'waiting');
+  paintThinking();
+}
+
+// 工作中在對話區最後放一顆「思考中」（卡拉OK 掃光），取代一條條的工具卡片；開了執行細節就不放
+function paintThinking() {
+  const log = $('#log');
+  if (!log) return;
+  let pill = $('#thinkPill');
+  if (showTools || !(status === 'working' || status === 'starting')) { pill?.remove(); return; }
+  if (!pill) {
+    pill = el('div', 'think-pill'); pill.id = 'thinkPill';
+    pill.append(el('span', 'spinner'), el('b', '思考中'));
+    log.append(pill); scrollBottom();
+  } else if (log.lastElementChild !== pill) log.append(pill);   // 新訊息進來時保持在最後
+}
+setInterval(() => { if (status === 'working') paintStatus(); }, 1000);
+
+// ── 渲染 ──
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function openImageViewer(src, alt = '圖片') {
+  const d = $('#imageDlg');
+  $('#imageView').src = src; $('#imageView').alt = alt;
+  $('#imageCaption').textContent = alt;
+  try { d.showModal(); } catch { /* 不支援 dialog 時至少不離開已登入的對話頁 */ }
+}
+$('#imageClose').onclick = () => $('#imageDlg').close();
+$('#imageDlg').addEventListener('click', e => { if (e.target === $('#imageDlg')) $('#imageDlg').close(); });
+
+// ── 對話框（一律用網頁形式，不用瀏覽器的 alert／confirm；維護者 2026-11-20）──
+// say(訊息) 只有一顆「知道了」；ask(訊息) 回 Promise<boolean>，Esc／點外面＝取消。
+let askPending = null;
+function webDialog({ msg, title = '', yes = '知道了', no = null, danger = false }) {
+  const d = $('#askDlg');
+  if (askPending) askPending(false);                 // 前一個還開著就讓它先收掉
+  $('#askTitle').textContent = title; $('#askTitle').hidden = !title;
+  $('#askMsg').textContent = String(msg ?? '');
+  const y = $('#askYes'), n = $('#askNo');
+  y.textContent = yes; y.className = 'btn ' + (danger ? 'danger' : 'primary');
+  n.hidden = !no; if (no) n.textContent = no;
+  return new Promise(res => {
+    const done = v => { askPending = null; d.onclose = null; try { d.close(); } catch {} res(v); };
+    askPending = done;
+    y.onclick = () => done(true);
+    n.onclick = () => done(false);
+    d.onclose = () => done(false);                   // Esc 或點外面
+    try { d.showModal(); } catch { done(true); return; }   // 連 <dialog> 都不能用才退讓
+    y.focus();
+  });
+}
+const say = (msg, title = '') => webDialog({ msg, title });
+const ask = (msg, { yes = '確定', title = '', danger = false } = {}) => webDialog({ msg, title, yes, no: '取消', danger });
+
+function renderItem(it, live) {
+  const old = els.get(it.id);
+  let node;
+  switch (it.t) {
+    case 'user': {
+      node = el('div', 'msg-user');
+      if (it.text) node.innerHTML = linkifyText(it.text);   // 網址轉成可以點的連結（白底文字照舊 pre-wrap 保留換行）
+      // 只有由已驗證注入金鑰送來的訊息才有 sourceAgent；人直接在網頁輸入的不顯示來源。
+      if (it.sourceAgent) node.prepend(el('span', 'source-agent', 'Agent：' + it.sourceAgent));
+      if (it.voice) node.prepend(el('span', 'mic', '🎙'));
+      if (it.images?.length) {
+        const box = el('div', 'imgs');
+        for (const im of it.images) {
+          const href = `api/agents/${current}/file?f=${encodeURIComponent(im.file)}`;
+          const a = document.createElement('a'); a.href = href; a.dataset.imagePreview = '1'; a.dataset.imageAlt = im.name || '附圖';
+          const img = new Image(); img.src = href; img.alt = im.name || '附圖'; img.loading = 'lazy';
+          a.append(img); box.append(a);
+        }
+        node.append(box);
+      }
+      if (it.files?.length) {
+        const box = el('div', 'files');
+        for (const f of it.files) {
+          const a = document.createElement('a');
+          a.className = 'filechip';
+          a.href = `api/agents/${current}/file?f=${encodeURIComponent(f.file)}`;
+          a.target = '_blank'; a.rel = 'noopener';
+          a.append(el('span', 'docicon', '📄'), el('span', 'docname', f.name || f.file));
+          if (f.bytes) a.append(el('span', 'docsize', humanSize(f.bytes)));
+          box.append(a);
+        }
+        node.append(box);
+      }
+      break;
+    }
+    case 'text': node = el('div', 'msg-text'); break;
+    case 'thinking': return;          // 思考過程只在狀態列顯示一行，不進對話區
+    case 'tool': {
+      if (!showTools) return;        // 平常不列執行過程，只有一顆「思考中」的動畫
+      node = el('details', 'tool' + (it.isError ? ' err' : ''));
+      const s = el('summary');
+      if (!it.done) s.append(el('span', 'spinner'));
+      s.append(el('span', 'name', it.name), el('span', 'sum', it.summary || ''));
+      node.append(s);
+      const detailText = [it.input && `輸入：\n${it.input}`, it.output && `輸出：\n${it.output}`].filter(Boolean).join('\n\n');
+      if (detailText) node.append(el('pre', null, detailText));
+      if (old && old.open) node.open = true;
+      break;
+    }
+    case 'question': node = renderQuestion(it); break;
+    case 'turn': {
+      const bits = [];
+      if (it.interrupted) bits.push('已中斷');
+      else if (!it.ok) bits.push('失敗：' + (it.error || ''));
+      else bits.push('完成');
+      if (it.durationMs) bits.push(fmtDur(it.durationMs));
+      node = el('div', 'turn' + (it.ok ? '' : ' bad'), bits.join(' · '));
+      break;
+    }
+    case 'notice': node = el('div', 'notice ' + (it.level || ''), it.text); break;
+    default: return;
+  }
+  node.dataset.id = it.id;
+  if (picked.has(it.id)) node.classList.add('sel');
+  if (old) old.replaceWith(node); else $('#log').append(node);
+  els.set(it.id, node);
+  paintThinking();
+  if (it.t === 'text') {
+    if (live && !it.done) { typing.set(it.id, { shown: 0 }); kickTyping(it); }
+    else paintTextual(it, it.text || '', true);
+  }
+}
+
+function fmtDur(ms) { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; }
+
+// 打字機：伺服器的片段一次到很多時，平滑地逐字播放；落後越多播得越快
+let rafOn = false;
+function kickTyping(it) {
+  if (!typing.has(it.id)) typing.set(it.id, { shown: els.get(it.id)?.dataset.shown ? +els.get(it.id).dataset.shown : 0 });
+  if (!rafOn) { rafOn = true; requestAnimationFrame(tick); }
+}
+function tick() {
+  let more = false;
+  for (const [id, st] of typing) {
+    const it = items.findLast(x => x.id === id);
+    if (!it) { typing.delete(id); continue; }
+    const full = it.text || '';
+    if (st.shown < full.length) {
+      const remain = full.length - st.shown;
+      st.shown = Math.min(full.length, st.shown + Math.max(1, Math.ceil(remain / 10)));
+      paintTextual(it, full.slice(0, st.shown), false);
+      more = true;
+    } else if (it.done) {
+      paintTextual(it, full, true); typing.delete(id);
+    } else more = true;
+  }
+  if (more) requestAnimationFrame(tick); else rafOn = false;
+  scrollBottom();
+}
+function finishIfCaughtUp(it) {
+  const st = typing.get(it.id);
+  if (!st) { paintTextual(it, it.text || '', true); return; }
+  kickTyping(it);
+}
+
+function paintTextual(it, text, final) {
+  const node = els.get(it.id); if (!node) return;
+  node.dataset.shown = text.length;
+  if (it.t === 'text') {
+    node.innerHTML = md(text);
+    node.classList.toggle('streaming', !final);
+  } else {
+    const s = node.querySelector('summary');
+    s.textContent = '';
+    if (!final) { s.append(el('span', 'spinner'), document.createTextNode(' 思考中…')); }
+    else { s.append(document.createTextNode('💭 思考過程')); if (node.open && it.done) node.open = false; }
+    node.querySelector('.body').textContent = text || (final ? '（沒有內容）' : '');
+    if (!final) { const b = node.querySelector('.body'); b.scrollTop = b.scrollHeight; }
+  }
+}
+
+// 核准卡片：要執行的內容整份列出，按鈕直接是允許／拒絕
+function renderApproval(it) {
+  const card = el('div', 'q-card' + (it.answer ? ' answered' : ''));
+  card.append(el('span', 'q-head', '核准'), el('div', 'q-text', it.questions[0].question));
+  if (it.approval.reason) card.append(el('div', 'ap-why', it.approval.reason));
+  card.append(el('pre', 'ap-body', it.approval.body));
+  if (it.answer) card.append(el('div', 'q-answer', it.answer.approve ? `已${it.answer.approve}` : `（${it.answer.note || '已失效'}）`));
+  else {
+    const act = el('div', 'q-actions');
+    const no = el('button', 'btn danger', '拒絕'), ok = el('button', 'btn primary', '允許'); no.type = ok.type = 'button';
+    const go = v => { no.disabled = ok.disabled = true; submitAnswer(it, { approve: v }, false).finally(() => { no.disabled = ok.disabled = false; }); };
+    no.onclick = () => go('拒絕'); ok.onclick = () => go('允許');
+    act.append(no, ok); card.append(act);
+  }
+  return card;
+}
+function renderQuestion(it) {
+  if (it.approval) return renderApproval(it);
+  const card = el('div', 'q-card' + (it.answer ? ' answered' : ''));
+  // 再念一次（12-02 維護者：開車時常常沒聽清楚問題）：念題目與所有選項，不必等語音指令
+  if (!it.answer) {
+    const rd = el('button', 'q-read', '🔊 再念一次'); rd.type = 'button';
+    rd.onclick = () => {
+      V.readSeq++; stopSpeaking();
+      const lines = it.questions.map((q, i) => {
+        const o = (q.options || []).map((x, j) => `${j + 1}，${x.label}`).join('；');
+        return `${it.questions.length > 1 ? `第 ${i + 1} 題，` : ''}${q.question}${o ? `。選項：${o}` : ''}`;
+      });
+      speak(lines.join('。') + '。');
+    };
+    card.append(rd);
+  }
+  const form = el('form');
+  it.questions.forEach((q, qi) => {
+    const box = el('div', 'q-item');
+    if (q.header) box.append(el('span', 'q-head', q.header));
+    box.append(el('div', 'q-text', q.question));
+    const name = `q-${it.id}-${qi}`;
+    for (const o of q.options || []) {
+      const lab = el('label', 'q-opt');
+      const inp = el('input'); inp.type = q.multiSelect ? 'checkbox' : 'radio'; inp.name = name; inp.value = o.label; inp.disabled = !!it.answer;
+      const txt = el('div'); txt.append(el('div', null, o.label)); if (o.description) txt.append(el('div', 'd', o.description));
+      lab.append(inp, txt); box.append(lab);
+    }
+    if (q.allowOther && !it.answer) {
+      const other = el('input', 'q-other'); other.type = q.secret ? 'password' : 'text'; other.name = name + '-other';
+      other.placeholder = (q.options || []).length ? '或自己填答案…' : '輸入答案…';
+      box.append(other);
+    }
+    if (it.answer) {
+      const a = it.answer.skipped ? `（已略過${it.answer.note ? '：' + it.answer.note : ''}）` : `你的回答：${it.answer[q.id] ?? ''}`;
+      box.append(el('div', 'q-answer', a));
+    }
+    form.append(box);
+  });
+  if (!it.answer) {
+    const act = el('div', 'q-actions');
+    const skip = el('button', 'btn', '略過'); skip.type = 'button';
+    const ok = el('button', 'btn primary', '送出回答'); ok.type = 'submit';
+    act.append(skip, ok); form.append(act);
+    // 在語音模式選到答案就代表使用者要接話；立刻停掉題目／選項的朗讀，別等按「送出回答」。
+    form.addEventListener('change', () => {
+      if (!V.on) return;
+      V.readSeq++; V.preparing = false; V.rest = '';
+      stopSpeaking();
+    });
+    skip.onclick = () => submitAnswer(it, null, true);
+    form.onsubmit = e => {
+      e.preventDefault();
+      const answers = {};
+      it.questions.forEach((q, qi) => {
+        const name = `q-${it.id}-${qi}`;
+        const picked = [...form.querySelectorAll(`input[name="${name}"]:checked`)].map(x => x.value);
+        const other = form.querySelector(`input[name="${name}-other"]`)?.value.trim();
+        if (other) picked.push(other);
+        answers[q.id] = q.multiSelect ? picked : (other || picked[0] || '');
+      });
+      const missing = it.questions.find(q => !answers[q.id] || (Array.isArray(answers[q.id]) && !answers[q.id].length));
+      if (missing) { say(`還沒回答：${missing.question}`); return; }
+      submitAnswer(it, answers, false);
+    };
+  }
+  card.append(form);
+  return card;
+}
+async function submitAnswer(it, answers, skip) {
+  // 點按鈕、鍵盤送出或「略過」都是明確接話，不能讓舊的朗讀繼續。
+  if (V.on) { V.readSeq++; V.preparing = false; V.rest = ''; stopSpeaking(); }
+  try { await api(`api/agents/${current}/answer`, { qid: it.qid, answers, skip }); }
+  catch (e) { say('送出失敗：' + e.message); }
+}
+
+// ── 迷你 Markdown（先跳脫 HTML 再轉換，不信任任何內容）──
+function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+// 純文字訊息（自己送出的、agent 注入進來的）裡的網址也要能點
+// （11-30 維護者：「agent web 的訊息區的 url 要能 render 成可以點擊開啟」）。
+// agent 的回覆走 md()／inline() 本來就會轉連結，但 user 這一類是用 textContent 畫的，整串都是死字。
+// ★ 先 esc 再找網址：在已經跳脫過的字串上比對，貼 <script> 之類的東西不會變成標籤；
+//   字元集排除引號，屬性引號不會被吃掉；結尾的標點（含全形）不算網址的一部分。
+function linkifyText(s) {
+  return esc(String(s ?? '')).replace(/https?:\/\/[^\s<>"'&]*(?:&(?:amp;)?[^\s<>"'&]*)*/g, (u) => {
+    const href = u.replace(/(?:[.,;:!?)\]}、。，；：！？）」』]|&quot;|&#39;)+$/, ''), tail = u.slice(href.length);
+    if (!/^https?:\/\/[^\s]{4,}/.test(href)) return u;
+    return `<a href="${href}" target="_blank" rel="noopener noreferrer">${href}</a>${tail}`;
+  });
+}
+// ── Jellyfishbao 圖表／圖片回覆 ────────────────────────────────────
+// 模型只能給資料，SVG 一律由這裡組出；避免把模型輸出的 HTML／SVG 直接插進頁面。
+const CHART_W = 520, CHART_MAX_POINTS = 24;
+const clipChartText = (text, max) => text.length > max ? text.slice(0, max - 1) + '…' : text;
+const chartNumber = value => value.toLocaleString('zh-Hant', { maximumFractionDigits: 2 });
+function chartSpec(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.data)) return null;
+  const points = raw.data.map(item => ({ label: String(item?.label ?? ''), value: Number(item?.value) }))
+    .filter(point => Number.isFinite(point.value)).slice(0, CHART_MAX_POINTS);
+  if (!points.length) return null;
+  return { type: raw.type === 'line' ? 'line' : 'bar', title: String(raw.title || ''), unit: String(raw.unit || ''), points };
+}
+function chartFrame(spec, height, inner) {
+  const unit = spec.unit ? `<span class="chart-unit">（${esc(spec.unit)}）</span>` : '';
+  const title = spec.title ? `<div class="chart-title">${esc(spec.title)}${unit}</div>` : '';
+  return `<div class="chart">${title}<svg viewBox="0 0 ${CHART_W} ${height}" role="img" aria-label="${esc(spec.title || '圖表')}">${inner}</svg></div>`;
+}
+function barChartSVG(spec) {
+  const rowH = 30, padY = 8, labelW = 116, valueW = 76, height = padY * 2 + spec.points.length * rowH;
+  const trackW = CHART_W - labelW - valueW, peak = Math.max(...spec.points.map(point => Math.abs(point.value))) || 1;
+  const negative = spec.points.some(point => point.value < 0), zeroX = negative ? labelW + trackW / 2 : labelW;
+  const scale = (negative ? trackW / 2 : trackW) / peak;
+  let inner = negative ? `<line x1="${zeroX}" y1="${padY}" x2="${zeroX}" y2="${height - padY}" stroke="var(--line)" stroke-width="1"/>` : '';
+  spec.points.forEach((point, index) => {
+    const y = padY + index * rowH, length = Math.max(1, Math.abs(point.value) * scale), x = point.value < 0 ? zeroX - length : zeroX;
+    inner += `<rect x="${x.toFixed(1)}" y="${y + 5}" width="${length.toFixed(1)}" height="16" rx="4" fill="${point.value < 0 ? '#dc2626' : 'var(--accent)'}" opacity=".84"/>`
+      + `<text x="${labelW - 8}" y="${y + 18}" text-anchor="end" fill="var(--muted)" font-size="11.5">${esc(clipChartText(point.label, 9))}</text>`
+      + `<text x="${CHART_W - valueW + 8}" y="${y + 18}" fill="var(--ink)" font-size="11.5">${esc(chartNumber(point.value))}</text>`;
+  });
+  return chartFrame(spec, height, inner);
+}
+function lineChartSVG(spec) {
+  const padL = 56, padR = 14, padT = 12, padB = 28, height = 210, plotW = CHART_W - padL - padR, plotH = height - padT - padB;
+  const values = spec.points.map(point => point.value); let low = Math.min(...values), high = Math.max(...values);
+  if (low === high) { low -= 1; high += 1; }
+  const xAt = index => padL + (spec.points.length === 1 ? plotW / 2 : (index * plotW) / (spec.points.length - 1));
+  const yAt = value => padT + plotH - ((value - low) / (high - low)) * plotH;
+  let inner = '';
+  for (let i = 0; i <= 3; i++) {
+    const value = high - ((high - low) * i) / 3, y = yAt(value);
+    inner += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${CHART_W - padR}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-width="1"/>`
+      + `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--muted)" font-size="10">${esc(chartNumber(value))}</text>`;
+  }
+  inner += `<polyline points="${spec.points.map((point, index) => `${xAt(index).toFixed(1)},${yAt(point.value).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const step = Math.ceil(spec.points.length / 6);
+  spec.points.forEach((point, index) => {
+    inner += `<circle cx="${xAt(index).toFixed(1)}" cy="${yAt(point.value).toFixed(1)}" r="3" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.7"/>`;
+    if (index % step === 0 || index === spec.points.length - 1) inner += `<text x="${xAt(index).toFixed(1)}" y="${height - 9}" text-anchor="middle" fill="var(--muted)" font-size="10.5">${esc(clipChartText(point.label, 7))}</text>`;
+  });
+  return chartFrame(spec, height, inner);
+}
+function renderChart(body, pending = false) {
+  if (pending) return '<div class="chart chart-pending">圖表繪製中…</div>';
+  try { const spec = chartSpec(JSON.parse(body)); return spec ? (spec.type === 'line' ? lineChartSVG(spec) : barChartSVG(spec)) : ''; } catch { return ''; }
+}
+function imageSrc(value) {
+  if (/^https:\/\//i.test(value)) return value;
+  const m = String(value).match(/^agent-file:([^/?#]+)$/i);
+  if (!m) return null;
+  return `api/agents/${encodeURIComponent(current)}/file?f=${encodeURIComponent(m[1])}`;
+}
+function isImageReference(value) {
+  return /^agent-file:/i.test(value) || /\.(?:avif|gif|jpe?g|png|webp)(?:[?#][^\s)]*)?$/i.test(value);
+}
+function inline(s) {
+  const codes = [];
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  const images = [];
+  const imageToken = (raw, alt, url) => {
+    const src = imageSrc(url); if (!src || !isImageReference(url)) return raw;
+    images.push({ alt: String(alt).slice(0, 200), src }); return `\u0001${images.length - 1}\u0001`;
+  };
+  // 顯式圖片、一般 Markdown 連結、單獨貼出的圖片 URL 都內嵌；點圖仍可開原始連結。
+  s = s.replace(/!\[([^\]\n]*)\]\((https:\/\/[^\s)]+|agent-file:[^\s)]+)\)/gi, (raw, alt, url) => imageToken(raw, alt, url));
+  s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/gi, (raw, alt, url) => imageToken(raw, alt, url));
+  s = s.replace(/(^|[\s(])(https:\/\/[^\s<)]+\.(?:avif|gif|jpe?g|png|webp)(?:[?#][^\s<)]*)?)/gi, (raw, lead, url) => lead + imageToken(url, '圖片', url));
+  s = esc(s)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+  return s.replace(/\u0001(\d+)\u0001/g, (_, i) => {
+    const im = images[+i], alt = esc(im.alt || '圖片'), src = esc(im.src);
+    return `<figure class="render-image"><a href="${src}" data-image-preview="1" data-image-alt="${alt}"><img src="${src}" alt="${alt}" loading="lazy"></a>${im.alt ? `<figcaption>${alt}</figcaption>` : ''}</figure>`;
+  });
+}
+function md(src) {
+  const lines = src.split('\n'); let out = '', i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^\s*(```|~~~)\s*(\S*)/);
+    if (fence) {
+      const buf = []; i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) buf.push(lines[i++]);
+      const closed = i < lines.length; if (closed) i++;
+      const body = buf.join('\n');
+      const chart = fence[2].toLowerCase() === 'chart' ? renderChart(body, !closed) : '';
+      out += chart || `<pre><code>${esc(body)}</code></pre>`; continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      const row = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+      let t = '<table><thead><tr>' + row(line).map(c => `<th>${c}</th>`).join('') + '</tr></thead><tbody>';
+      i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { t += '<tr>' + row(lines[i]).map(c => `<td>${c}</td>`).join('') + '</tr>'; i++; }
+      out += t + '</tbody></table>'; continue;
+    }
+    const h = line.match(/^(#{1,6})\s+(.*)/);
+    if (h) { const n = Math.min(h[1].length + 1, 4); out += `<h${n}>${inline(h[2])}</h${n}>`; i++; continue; }
+    if (/^\s*[-*]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line); const tag = ordered ? 'ol' : 'ul';
+      let l = `<${tag}>`;
+      while (i < lines.length && (ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*]\s+/).test(lines[i])) {
+        l += `<li>${inline(lines[i].replace(/^\s*(?:[-*]|\d+[.)])\s+/, ''))}</li>`; i++;
+      }
+      out += l + `</${tag}>`; continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ''));
+      out += `<blockquote>${inline(buf.join('<br>'))}</blockquote>`; continue;
+    }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { out += '<hr>'; i++; continue; }
+    if (!line.trim()) { i++; continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(\s*(```|~~~)|#{1,6}\s|\s*[-*]\s+|\s*\d+[.)]\s+|>|\s*\|.*\|\s*$)/.test(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) buf.push(lines[i++]);
+    out += `<p>${buf.map(inline).join('<br>')}</p>`;
+  }
+  return out;
+}
+
+// ── 捲動 ──
+let stick = true;
+$('#main').addEventListener('scroll', () => { const m = $('#main'); stick = m.scrollHeight - m.scrollTop - m.clientHeight < 80; });
+function scrollBottom(force) { const m = $('#main'); if (force || stick) m.scrollTop = m.scrollHeight; }
+
+// ── 輸入 ──
+const input = $('#input');
+function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + 'px'; }
+input.addEventListener('input', () => { autosize(); try { sessionStorage.setItem('aw-draft-' + current, input.value); } catch {} });
+function setComposerText(text, error = false) {
+  input.value = String(text || '');
+  input.classList.toggle('voice-error', error);
+  autosize();
+  try { sessionStorage.setItem('aw-draft-' + current, input.value); } catch {}
+}
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); sendMsg(); }
+});
+$('#sendBtn').onclick = sendMsg;
+
+// ── 附圖（使用者 2026-11-13：輸入要可以上傳圖片）──
+// 按＋選檔、在輸入框貼上、或把檔案拖進來；送出時先上傳到 agent 的工作目錄，再連同訊息一起送。
+// 圖片走 image block（會進訊息內容），**文件只給路徑**（PDF／docx 幾十 MB 塞進對話會吃掉上下文，
+// agent 自己有讀檔工具）。維護者 2026-11-21：「Agent web 要可以上傳文檔」。
+const OK_IMG = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], MAX_SIDE = 2000, MAX_IMGS = 8;
+const MAX_DOC_BYTES = 32 * 1024 * 1024;
+// 圖片超過這個大小就先在瀏覽器壓過再上傳。nginx 上傳上限曾經只有 1m，那時設 700KB；
+// nginx 放寬到 48m 後改回 3MB（截圖轉 JPEG 字會糊，沒必要就別壓），壓不夠小的迴圈保留。
+const UPLOAD_SAFE_BYTES = 3 * 1024 * 1024;
+const humanSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+let pending = [], seqImg = 0;
+function renderShelf() {
+  const sh = $('#shelf');
+  sh.textContent = '';
+  sh.hidden = !pending.length;
+  for (const p of pending) {
+    const chip = el('div', p.kind === 'file' ? 'chip doc' : 'chip');
+    const x = el('button', 'x', '×'); x.type = 'button'; x.title = '移除';
+    x.onclick = () => { if (p.url) URL.revokeObjectURL(p.url); pending = pending.filter(q => q !== p); renderShelf(); };
+    if (p.kind === 'file') {                       // 文件：顯示檔名與大小，沒有縮圖
+      const t = el('span', 'docname', p.name);
+      t.title = `${p.name}（${humanSize(p.blob.size)}）`;
+      chip.append(el('span', 'docicon', '📄'), t, el('span', 'docsize', humanSize(p.blob.size)), x);
+    } else {
+      const img = new Image(); img.src = p.url; img.alt = p.name;
+      chip.append(img, x);
+    }
+    sh.append(chip);
+  }
+}
+// HEIC 之類後端不收的格式、和太大的圖，一律轉成 JPEG 並縮到長邊 2000。
+// 上傳是 base64 包進 JSON（膨脹約 1.37 倍），前面還有 nginx 的 client_max_body_size，
+// 所以超過 UPLOAD_SAFE_BYTES 的圖一定要重壓，壓不夠小就降品質再縮尺寸。
+async function normalizeImg(file) {
+  if (OK_IMG.includes(file.type) && file.size <= UPLOAD_SAFE_BYTES) return { blob: file, type: file.type, name: file.name || 'image' };
+  const bmp = await createImageBitmap(file);
+  const name = String(file.name || 'image').replace(/\.[^.]+$/, '') + '.jpg';
+  let scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height)), blob = null;
+  for (const q of [0.85, 0.7, 0.55]) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * scale));
+    c.height = Math.max(1, Math.round(bmp.height * scale));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    blob = await new Promise(r => c.toBlob(r, 'image/jpeg', q));
+    if (!blob) throw new Error('轉檔失敗');
+    if (blob.size <= UPLOAD_SAFE_BYTES) break;
+    scale *= 0.75;
+  }
+  return { blob, type: 'image/jpeg', name };
+}
+async function addImages(list) {     // 圖片與文件都走這裡
+  for (const f of [...list]) {
+    if (pending.length >= MAX_IMGS) { say(`一次最多 ${MAX_IMGS} 個附件`); break; }
+    if (/^image\//.test(f.type)) {
+      try {
+        const n = await normalizeImg(f);
+        pending.push({ id: ++seqImg, kind: 'image', blob: n.blob, type: n.type, name: n.name, url: URL.createObjectURL(n.blob) });
+      } catch { say(`這張圖讀不進來：${f.name || ''}`); }
+      continue;
+    }
+    if (f.size > MAX_DOC_BYTES) { say(`${f.name || '檔案'} 超過 32MB`); continue; }
+    pending.push({ id: ++seqImg, kind: 'file', blob: f, type: f.type || '', name: f.name || '檔案' });
+  }
+  renderShelf();
+}
+function clearImages() { for (const p of pending) if (p.url) URL.revokeObjectURL(p.url); pending = []; renderShelf(); }
+const toB64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+$('#attachBtn').onclick = () => $('#fileIn').click();
+$('#fileIn').onchange = () => { addImages($('#fileIn').files); $('#fileIn').value = ''; };
+input.addEventListener('paste', e => {
+  const imgs = [...(e.clipboardData?.files || [])];
+  if (imgs.length) { e.preventDefault(); addImages(imgs); }
+});
+for (const ev of ['dragenter', 'dragover']) document.addEventListener(ev, e => {
+  if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); $('#ftr').classList.add('drop'); }
+});
+document.addEventListener('dragleave', () => $('#ftr').classList.remove('drop'));
+document.addEventListener('drop', e => {
+  $('#ftr').classList.remove('drop');
+  if (e.dataTransfer?.files?.length) { e.preventDefault(); addImages(e.dataTransfer.files); }
+});
+
+async function sendMsg() {
+  const text = input.value.trim();
+  if (!text && !pending.length) return;
+  $('#sendBtn').disabled = true; $('#attachBtn').disabled = true;
+  try {
+    const images = [], files = [];
+    for (const p of pending) {
+      const r = await api(`api/agents/${current}/upload`, { name: p.name, mediaType: p.type, data: await toB64(p.blob) });
+      if (r.kind === 'file') files.push({ file: r.file, name: r.name, bytes: r.bytes });
+      else images.push({ file: r.file, name: r.name, mediaType: r.mediaType });
+    }
+    // 鍵盤／按鈕送出不是語音互動；後續回覆只顯示，不自動朗讀。
+    V.lastInputVoice = false;
+    await api(`api/agents/${current}/send`, { text, images, files });
+    input.value = ''; autosize(); stick = true; clearImages();
+    try { sessionStorage.removeItem('aw-draft-' + current); } catch {}
+  } catch (e) { if (e.message !== 'unauthorized') say('送出失敗：' + e.message); }
+  finally { $('#sendBtn').disabled = false; $('#attachBtn').disabled = false; input.focus(); }
+}
+$('#stopBtn').onclick = () => api(`api/agents/${current}/interrupt`, {}).catch(e => say(e.message));
+
+// ── 一則一則選取匯出（使用者 2026-11-13：對話內容要能一則一則指定匯出）──
+// 直接點訊息就框起來（橘框），選了就在輸入框上面出現匯出那一排；不必先去選單開模式。
+// ★長按要照常跳出手機自己的「複製」：所以不攔 touch／不 preventDefault，
+//   只要偵測到正在選字、或這一下按超過 500ms、或手指有移動，就不當成點選。
+function exitPick() {
+  if (!picked.size) return;
+  picked.clear();
+  for (const n of $('#log').children) n.classList.remove('sel');
+  paintPick();
+}
+function paintPick() {
+  $('#pickbar').hidden = !picked.size;
+  $('#pickCount').textContent = `已選 ${picked.size} 則`;
+}
+let pressAt = 0, pressXY = null;
+$('#log').addEventListener('pointerdown', e => { pressAt = Date.now(); pressXY = [e.clientX, e.clientY]; });
+$('#log').addEventListener('click', e => {
+  const imageLink = e.target.closest('a[data-image-preview]');
+  if (imageLink) { e.preventDefault(); openImageViewer(imageLink.href, imageLink.dataset.imageAlt || imageLink.querySelector('img')?.alt || '圖片'); return; }
+  const node = e.target.closest('#log > *');
+  if (!node || !node.dataset.id) return;
+  // 連結、按鈕、提問卡片的選項、工具卡片的展開列：照它們原本的行為
+  if (e.target.closest('a, button, input, textarea, label, summary')) return;
+  const sel = window.getSelection?.();
+  if (sel && !sel.isCollapsed && String(sel)) return;          // 正在選字（長按複製）
+  if (Date.now() - pressAt > 500) return;                       // 長按
+  if (pressXY && Math.hypot(e.clientX - pressXY[0], e.clientY - pressXY[1]) > 10) return;   // 拖曳
+  const id = node.dataset.id;
+  if (picked.has(id)) { picked.delete(id); node.classList.remove('sel'); }
+  else { picked.add(id); node.classList.add('sel'); }
+  paintPick();
+});
+$('#pickAll').onclick = () => {
+  const all = [...$('#log').children].filter(n => n.dataset.id);
+  const on = picked.size < all.length;
+  picked.clear();
+  for (const n of all) { n.classList.toggle('sel', on); if (on) picked.add(n.dataset.id); }
+  paintPick();
+};
+$('#pickCancel').onclick = () => { if (V.readFrom === 'pick') stopTextRead(); exitPick(); };
+$('#pickCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(pickedMarkdown()); $('#pickCount').textContent = '已複製'; setTimeout(paintPick, 1200); }
+  catch { say('複製失敗，改用「分享」'); }
+};
+// 分享（12-02 維護者：「下載改成分享，也就是可以轉傳到其他的應用程式，像 line」）
+// 手機用系統分享單（LINE、訊息、Gmail…都在裡面）；沒有 Web Share 的桌機退回原本的下載。
+// ★navigator.share 一定要在 click 當下同步呼叫，不能 await 別的東西之後才叫，不然會被當成不是使用者手勢。
+$('#pickShare').onclick = () => {
+  const name = agents.find(a => a.id === current)?.name || current;
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const text = pickedMarkdown();
+  if (navigator.share) {
+    navigator.share({ title: `${name} 對話（已選 ${picked.size} 則）`, text })
+      .then(() => { $('#pickCount').textContent = '已分享'; setTimeout(paintPick, 1200); })
+      .catch(e => { if (e?.name !== 'AbortError') say('分享失敗：' + (e?.message || e)); });
+    return;
+  }
+  download(`${name}-${stamp}.md`, text);        // 桌機沒有系統分享單：照舊存成 .md
+  $('#pickCount').textContent = '這個瀏覽器不能分享，已下載檔案';
+  setTimeout(paintPick, 2000);
+};
+function download(name, text) {
+  const a = document.createElement('a');
+  // 前面加 UTF-8 BOM：不加的話 Windows 記事本之類會用系統編碼開，中文變亂碼（同 funbox 後台的 CSV）
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/markdown;charset=utf-8' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+// 框起來的那幾則 → 要念的文字（不帶匯出用的標題、時間、程式碼區塊，摘要由 api/voice/speech 做）
+function pickedForSpeech() {
+  const name = agents.find(a => a.id === current)?.name || current;
+  const out = [];
+  for (const it of items) {
+    if (!picked.has(it.id)) continue;
+    if (it.t === 'user') out.push('我說：' + (it.text || ''));
+    else if (it.t === 'text') out.push(name + '說：' + (it.text || ''));
+    else if (it.t === 'tool') out.push('做了 ' + (it.name || '工具') + '：' + (it.summary || ''));
+    else if (it.t === 'question' && it.approval) out.push('核准：' + it.approval.tool);
+    else if (it.t === 'question') out.push('提問：' + (it.questions || []).map(q => q.question).join('；'));
+    else if (it.t === 'notice') out.push('通知：' + (it.text || ''));
+    else if (it.t === 'turn') out.push(it.interrupted ? '這一輪被中斷。' : it.ok ? '這一輪完成。' : '這一輪失敗：' + (it.error || ''));
+  }
+  return out.join('\n\n').trim();
+}
+$('#pickSpeak').onclick = () => {
+  if (V.textSpeaking) { stopTextRead(); return; }
+  const t = pickedForSpeech();
+  if (!t) { say('這幾則沒有念得出來的文字'); return; }
+  startTextRead(t, 'pick');
+};
+
+function pickedMarkdown() {
+  const name = agents.find(a => a.id === current)?.name || current;
+  const ft = ts => new Date(ts).toLocaleString('zh-TW', { hour12: false });
+  const out = [];
+  for (const it of items) {
+    if (!picked.has(it.id)) continue;
+    const when = ft(it.ts);
+    if (it.t === 'user') out.push(`### 我　${when}\n\n${it.text || ''}${it.images?.length ? `\n\n（附圖：${it.images.map(i => i.name || i.file).join('、')}）` : ''}${it.files?.length ? `\n\n（附檔：${it.files.map(f => f.name || f.file).join('、')}）` : ''}`);
+    else if (it.t === 'text') out.push(`### ${name}　${when}\n\n${it.text || ''}`);
+    else if (it.t === 'tool') out.push(`### 工具　${when}\n\n\`${it.name}\` ${it.summary || ''}${it.output ? `\n\n\`\`\`\n${it.output}\n\`\`\`` : ''}`);
+    else if (it.t === 'question') {
+      const qs = (it.questions || []).map(q => `- ${q.question}${it.answer ? `\n  - 回答：${it.answer[q.id] ?? (it.answer.skipped ? '（略過）' : '')}` : ''}`).join('\n');
+      out.push(`### 提問　${when}\n\n${qs}`);
+    } else if (it.t === 'turn') out.push(`### 回合結束　${when}\n\n${it.interrupted ? '已中斷' : it.ok ? '完成' : '失敗：' + (it.error || '')}`);
+    else if (it.t === 'notice') out.push(`### 通知　${when}\n\n${it.text || ''}`);
+  }
+  return `# ${name} 對話節錄\n\n匯出時間：${ft(Date.now())}　共 ${picked.size} 則\n\n${out.join('\n\n---\n\n')}\n`;
+}
+
+// ── 訂閱登入（依 provider 分流）：Claude Code → 官方 claude auth login（貼授權碼）；Codex → codex login --device-auth（網頁輸入一次性代碼，後端等它完成）。
+//    已綁定就顯示已綁定，可以「測試」，也可以再「取得登入連結」重新綁定。頂端提示只在沒有任何一個 provider 能用時出現。
+const fmtTime = ts => new Date(ts).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+function setTokenBanner(show, needs) {
+  $('#tokenBanner').hidden = !show;
+  const names = (needs || []).map(p => p === 'codex' ? 'ChatGPT（Codex）' : 'Claude.ai');
+  $('#tokenBannerTxt').textContent = `尚未登入 ${names.join('、') || 'Claude.ai'}，你的 agent 沒辦法回覆。`;
+}
+let tokenFocus = null, lastTokenSt = null;   // tokenFocus：只顯示目前 agent 用的那個服務（claude／codex）；要看另一個就切到那個 agent 的分頁（維護者 11-23：agent 相關設定只針對選定的 agent）
+function renderTokenSt(t) {
+  lastTokenSt = t;
+  const pv = t.providers || { claude: { agents: t.agents || [], token: t.token, login: t.login }, codex: { agents: [], login: false } };
+  const both = pv.claude.agents.length && pv.codex.agents.length;
+  $('#secClaude').hidden = !pv.claude.agents.length || (tokenFocus === 'codex' && both);
+  $('#secCodex').hidden = !pv.codex.agents.length || (tokenFocus === 'claude' && both);
+  const names = ids => ids.map(id => { const a = agents.find(x => x.id === id); return a ? nick(a) : id; }).join('、');
+  $('#secClaudeWho').textContent = pv.claude.agents.length ? `（${names(pv.claude.agents)} 用）` : '';
+  $('#secCodexWho').textContent = pv.codex.agents.length ? `（${names(pv.codex.agents)} 用）` : '';
+  $('#tokenNone').hidden = Boolean(pv.claude.agents.length || pv.codex.agents.length);
+  const st = $('#tokenSt');
+  if (pv.claude.login) { st.className = 'st ok'; st.textContent = '已登入 Claude.ai；使用可自動更新的官方登入憑證。'; }
+  else if (pv.claude.token) { st.className = 'st bad'; st.textContent = '偵測到舊版 setup-token；請重新登入以避免它覆蓋官方登入。'; }
+  else { st.className = 'st bad'; st.textContent = '尚未登入：Claude agent 沒辦法回覆。'; }
+  $('#tokenTest').hidden = !(pv.claude.token || pv.claude.login);
+  const cs = $('#cdxSt');
+  if (pv.codex.login) { cs.className = 'st ok'; cs.textContent = '已登入 ChatGPT；Codex 用你自己的訂閱。'; }
+  else { cs.className = 'st bad'; cs.textContent = '尚未登入 ChatGPT：Codex agent 沒辦法回覆。'; }
+  $('#cdxTest').hidden = !pv.codex.login;
+  setTokenBanner(t.needsToken, t.needs || []);
+}
+let cdxPolling = false;
+async function openToken() {
+  tokenFocus = (agents.find(x => x.id === current) || {}).provider || null;   // 以目前選定的 agent 用的服務為主
+  for (const id of ['#tokenRes', '#cdxRes']) $(id).textContent = '';
+  $('#authCode').value = ''; $('#authStep').hidden = true; $('#cdxStep').hidden = true; cdxPolling = false;
+  $('#tokenDlg').showModal();
+  try { renderTokenSt(await api('api/me/token')); } catch (e) { $('#tokenSt').textContent = e.message; $('#secClaude').hidden = false; }
+}
+async function tokenTest(provider = 'claude') {
+  const r = $(provider === 'codex' ? '#cdxRes' : '#tokenRes'); r.style.color = '';
+  r.textContent = provider === 'codex' ? '檢查 ChatGPT 登入狀態中…' : '測試中（用你的訂閱跑一次最小的請求，約 5～20 秒）…';
+  try {
+    const t = await api('api/me/token/test', { provider });
+    if (t.ok) { r.style.color = 'var(--ok)'; r.textContent = provider === 'codex' ? `可以用 ✓ ${t.reply}（${(t.ms / 1000).toFixed(1)} 秒）` : `可以用 ✓ 回覆「${t.reply}」${t.model ? `（${t.model}，` : '（'}${(t.ms / 1000).toFixed(1)} 秒）`; }
+    else { r.style.color = 'var(--err)'; r.textContent = `不能用：${t.error}`; }
+  } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; }
+}
+$('#tokenTest').onclick = () => tokenTest('claude');
+$('#cdxTest').onclick = () => tokenTest('codex');
+$('#tokenClose').onclick = () => { if (!$('#authStep').hidden || !$('#cdxStep').hidden) { cdxPolling = false; api('api/me/token/auth/cancel', {}).catch(() => {}); } $('#tokenDlg').close(); };
+// Claude：伺服器以你的身分跑官方 claude auth login；完成後後端會清除舊 setup-token 並實測。
+$('#authStart').onclick = async () => {
+  const b = $('#authStart'), r = $('#tokenRes'); b.disabled = true; r.style.color = ''; r.textContent = '產生登入連結中…';
+  try {
+    const { url } = await api('api/me/token/auth/start', { provider: 'claude' });
+    $('#authLink').href = url; $('#authStep').hidden = false; $('#authCode').value = ''; r.textContent = '';
+    $('#authCode').focus();
+  } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; }
+  finally { b.disabled = false; }
+};
+// 授權碼：接受整段回呼網址（https://platform.claude.com/oauth/code/callback?code=XXX&state=YYY → XXX#YYY），手機上少一步選字
+function normalizeAuthCode(s) {
+  s = String(s || '').trim();
+  try { if (/^https?:\/\//i.test(s)) { const u = new URL(s); const c = u.searchParams.get('code'), st = u.searchParams.get('state'); if (c) return st ? `${c}#${st}` : c; } } catch {}
+  return s;
+}
+// 「貼上」鈕：直接讀剪貼簿（維護者 11-23：手機上對輸入框長按貼不上、也不可能手打）；瀏覽器不給讀就提示改長按
+$('#authPaste').onclick = async () => {
+  const r = $('#tokenRes'); r.style.color = '';
+  try {
+    const t = (await navigator.clipboard.readText()) || '';
+    if (!t.trim()) { r.textContent = '剪貼簿是空的：先到授權頁按「複製」'; return; }
+    $('#authCode').value = normalizeAuthCode(t); $('#authCode').focus(); r.textContent = '';
+  } catch { r.textContent = '這個瀏覽器不讓網頁讀剪貼簿：請長按輸入框選「貼上」'; }
+};
+$('#authCode').addEventListener('paste', () => setTimeout(() => { $('#authCode').value = normalizeAuthCode($('#authCode').value); }, 0));
+// 點連結的同時把 9 碼複製好：手機 App 開的新分頁會蓋住這裡，回不來看代碼（維護者 11-23）
+$('#cdxLink').addEventListener('click', () => { try { navigator.clipboard?.writeText($('#cdxCode').textContent.trim().replace(/-/g, '')); const r = $('#cdxRes'); r.style.color = ''; r.textContent = '代碼已複製，到那頁第一格長按「貼上」。'; } catch {} });
+$('#cdxCopy').onclick = async () => {
+  const b = $('#cdxCopy');
+  try { await navigator.clipboard.writeText($('#cdxCode').textContent.trim().replace(/-/g, '')); b.textContent = '已複製 ✓'; setTimeout(() => { b.textContent = '複製代碼'; }, 2000); }   // 網頁是 9 格、不收連字號
+  catch { $('#cdxRes').textContent = '複製失敗：請長按代碼選「複製」'; }
+};
+if (!navigator.clipboard) { $('#authPaste').hidden = true; $('#cdxCopy').hidden = true; }
+$('#authDone').onclick = async () => {
+  const code = normalizeAuthCode($('#authCode').value), r = $('#tokenRes');
+  if (!code) { r.textContent = '先貼上授權頁的授權碼'; return; }
+  const b = $('#authDone'); b.disabled = true; r.style.color = ''; r.textContent = '登入並驗證中…';
+  try {
+    renderTokenSt(await api('api/me/token/auth/code', { code }));
+    $('#authStep').hidden = true; $('#authCode').value = '';
+    await tokenTest('claude');
+  } catch (e) {
+    r.style.color = 'var(--err)'; r.textContent = `${e.message}\n請再按一次「取得登入連結」。`;
+    $('#authStep').hidden = true;
+  } finally { b.disabled = false; }
+};
+$('#authCode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#authDone').click(); } });
+// Codex：伺服器以你的身分跑 codex login --device-auth，拿到網址＋一次性代碼；你在網頁輸入後 CLI 自己結束，這裡輪詢 auth/wait 直到完成。
+$('#cdxStart').onclick = async () => {
+  const b = $('#cdxStart'), r = $('#cdxRes'); b.disabled = true; r.style.color = ''; r.textContent = '產生登入連結中…';
+  try {
+    const { url, code, pushed } = await api('api/me/token/auth/start', { provider: 'codex' });
+    $('#cdxLink').href = url; $('#cdxCode').textContent = code; $('#cdxStep').hidden = false;
+    r.style.color = ''; r.textContent = pushed ? '代碼也推了一則通知到你的手機，拉下通知列就看得到。' : '';
+    cdxPolling = true;
+    while (cdxPolling) {
+      const w = await api('api/me/token/auth/wait', { provider: 'codex' });
+      if (!w.done) continue;
+      cdxPolling = false; $('#cdxStep').hidden = true;
+      if (w.ok) { renderTokenSt(w.status); r.style.color = 'var(--ok)'; r.textContent = `登入完成 ✓ ${w.verified?.reply || ''}`; }
+      else { r.style.color = 'var(--err)'; r.textContent = `${w.error}\n請再按一次「取得登入連結」。`; }
+    }
+  } catch (e) { if (cdxPolling || $('#tokenDlg').open) { r.style.color = 'var(--err)'; r.textContent = e.message; } cdxPolling = false; $('#cdxStep').hidden = true; }
+  finally { b.disabled = false; }
+};
+$('#tokenBannerBtn').onclick = openToken;
+
+// ── agent 設定（維護者 11-23；原名「我的 agent」，改成只針對目前選定的 agent）：改名、刪除這一個；新增另一個（Claude Code／Codex）。上限由伺服器決定（每人 2，管理員不限），至少留一個。
+let selfInfo = null;
+function renderAgents(d) {
+  if (d && d.self) selfInfo = d.self;
+  const own = new Set((selfInfo && selfInfo.own) || []);
+  const box = $('#agentsList'); box.textContent = '';
+  const cur = agents.find(x => x.id === current); $('#agentsWho').textContent = cur ? `· ${nick(cur)}` : '';
+  for (const a of agents) {
+    if (a.id !== current) continue;   // 只針對目前選定的 agent（維護者 11-23）
+    if (!own.has(a.id)) { const n = document.createElement('div'); n.className = 'note'; n.textContent = `「${a.name}」不是你名下的 agent（共用），不能在這裡改。`; box.append(n); continue; }
+    const row = document.createElement('div'); row.className = 'arow';
+    const inp = document.createElement('input'); inp.type = 'text'; inp.value = a.name; inp.maxLength = 40; inp.setAttribute('aria-label', `${a.name} 的名稱`);
+    const who = document.createElement('span'); who.className = 'who'; who.textContent = PRODUCT[a.provider] || a.provider;
+    const save = document.createElement('button'); save.type = 'button'; save.className = 'btn small'; save.textContent = '改名';
+    save.onclick = () => { const name = inp.value.trim(); if (name && name !== a.name) agentOp('rename', { id: a.id, name }); };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save.click(); } });
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small danger'; del.textContent = '刪除';
+    del.onclick = async () => { if (await ask(`確定刪除「${a.name}」？它的對話紀錄不會跟著刪，但畫面上就看不到了。`, { yes: '刪除', title: '刪除 agent', danger: true })) agentOp('delete', { id: a.id }); };
+    row.append(inp, who, save, del); box.append(row);
+  }
+  if (!box.childNodes.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = own.size ? '先在上方選一個 agent 分頁。' : '你名下沒有 agent。'; box.append(n); }
+  const full = Boolean(selfInfo && selfInfo.max != null && selfInfo.left <= 0);
+  $('#agQuota').textContent = !selfInfo ? '' : selfInfo.max == null ? '管理員不限數量。' : full ? `已達上限（每人 ${selfInfo.max} 個），要新增請先刪一個。` : `還可以新增 ${selfInfo.left} 個（每人最多 ${selfInfo.max} 個）。`;
+  $('#agAdd').disabled = full;
+}
+async function openAgents() {
+  $('#agentsRes').textContent = ''; $('#agName').value = '';
+  $('#agentsDlg').showModal();
+  try { const d = await api('api/agents'); agents = d.agents; renderAgents(d); } catch (e) { $('#agentsRes').textContent = e.message; }
+}
+async function agentOp(act, body) {
+  const r = $('#agentsRes'); r.style.color = ''; r.textContent = { create: '新增中…', rename: '改名中…', delete: '刪除中…' }[act];
+  try {
+    const d = await api(`api/me/agents/${act}`, body);
+    agents = d.agents; renderTabs();
+    if (act === 'create') { $('#agName').value = ''; select(d.id); }                    // 新建的就是現在要設定的
+    if (act === 'delete' && current === body.id && agents[0]) select(agents[0].id);
+    renderAgents(d);                                                                     // 切換完再重繪，對話框才會顯示目前這個
+    r.style.color = d.warning ? 'var(--err)' : 'var(--ok)';
+    r.textContent = d.warning || { create: '已新增 ✓', rename: '已改名 ✓', delete: '已刪除 ✓' }[act];
+  } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; }
+}
+$('#agAdd').onclick = () => agentOp('create', { provider: (document.querySelector('input[name=agProv]:checked') || {}).value || 'claude', name: $('#agName').value.trim() });
+$('#agName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#agAdd').click(); } });
+$('#agentsClose').onclick = () => $('#agentsDlg').close();
+
+// ── 接續筆電的對話（筆電上的 agent）：清單一頁 7 筆，正在別的視窗開著的不能接 ──
+let sess = [], sessPage = 0; const SESS_N = 7;
+function renderSessions() {
+  const box = $('#sessList'); box.textContent = '';
+  const pages = Math.max(1, Math.ceil(sess.length / SESS_N)); sessPage = Math.min(Math.max(0, sessPage), pages - 1);
+  for (const x of sess.slice(sessPage * SESS_N, (sessPage + 1) * SESS_N)) {
+    const b = el('button'); b.type = 'button';
+    b.append(el('span', 'st', x.title || x.id), el('span', 'sw', x.current ? '目前' : x.live ? '開著' : new Date(x.mtime).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })));
+    b.title = x.title; b.disabled = x.current || x.live;
+    b.onclick = async () => {
+      if (!await ask(`接續「${x.title || x.id}」？`, { yes: '接續' })) return;
+      try { await api(`api/agents/${current}/resume`, { sessionId: x.id }); $('#sessDlg').close(); } catch (e) { say(e.message); }
+    };
+    box.append(b);
+  }
+  if (!sess.length) box.append(el('div', 'note', '沒有對話'));
+  $('#sessPg').textContent = `${sessPage + 1}／${pages}`; $('#sessPrev').disabled = sessPage <= 0; $('#sessNext').disabled = sessPage >= pages - 1;
+}
+async function openSessions() {
+  sess = []; sessPage = 0; $('#sessList').textContent = '讀取中…'; $('#sessPg').textContent = ''; $('#sessDlg').showModal();
+  try { sess = (await api(`api/agents/${current}/sessions`)).sessions; renderSessions(); } catch (e) { $('#sessList').textContent = e.message; }
+}
+$('#sessPrev').onclick = () => { sessPage--; renderSessions(); };
+$('#sessNext').onclick = () => { sessPage++; renderSessions(); };
+$('#sessClose').onclick = () => $('#sessDlg').close();
+
+// ── SSH 金鑰：同事自己貼公鑰，寫進自己帳號的 ~/.ssh/authorized_keys，馬上可以 ssh <帳號>@<主機> ──
+function renderSsh(s) {
+  const r = $('#sshRes'); r.textContent = ''; r.style.color = '';
+  if (!s.available) { $('#sshIntro').textContent = s.reason; for (const id of ['#sshCmdBox', '#sshListTitle', '#sshKeys', '#sshAddBox']) $(id).hidden = true; return; }
+  for (const id of ['#sshListTitle', '#sshKeys', '#sshAddBox']) $(id).hidden = false;
+  for (const id of ['#sshAddBox', '#sshHelp', '#sshNote']) $(id).hidden = Boolean(s.readonly);   // 給同事的說明，服務帳號的唯讀畫面不需要
+  const cmd = `ssh ${s.user}@${s.host}`;
+  $('#sshIntro').textContent = s.readonly ? `這是主機的服務帳號（${s.user}，有 sudo 權限），網頁上只能看；要新增或刪除，請在主機上直接改 ~/.ssh/authorized_keys。連線指令：`
+    : s.keys.length ? '用加過公鑰的那台電腦，開終端機輸入：' : '先把你電腦的 SSH 公鑰加進來，之後用這個指令連線：';
+  $('#sshCmd').textContent = cmd; $('#sshCmdBox').hidden = false;
+  const box = $('#sshKeys'); box.innerHTML = '';
+  if (!s.keys.length) { const d = document.createElement('div'); d.className = 'note'; d.textContent = '還沒有加任何公鑰'; box.append(d); }
+  for (const k of s.keys) {
+    const row = document.createElement('div'); row.className = 'key';
+    const info = document.createElement('div'); info.className = 'kinfo';
+    const name = document.createElement('div'); name.className = 'kname'; name.textContent = k.comment || '（沒有註解）';
+    const fp = document.createElement('div'); fp.className = 'kfp'; fp.textContent = `${k.type.replace(/^ssh-/, '')} ${k.fp || ''}${k.options ? ' · 有限制條件（from=、command= 等）' : ''}${k.addedAt ? ` · ${fmtTime(k.addedAt)} 加入` : ''}`;
+    info.append(name, fp);
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small'; del.textContent = '刪除';
+    del.onclick = async () => {
+      if (!await ask(`刪除「${k.comment || k.fp}」？用這把金鑰的電腦就連不進來了。`, { yes: '刪除', danger: true })) return;
+      del.disabled = true;
+      try { renderSsh(await api('api/me/ssh-keys/delete', { fp: k.fp })); } catch (e) { $('#sshRes').style.color = 'var(--err)'; $('#sshRes').textContent = e.message; del.disabled = false; }
+    };
+    row.append(info); if (!s.readonly) row.append(del); box.append(row);
+  }
+  if (s.readonly) { $('#sshCount').textContent = `共 ${s.keys.length} 把`; return; }
+  if (s.foreign) { r.style.color = 'var(--err)'; r.textContent = '你的 authorized_keys 有網頁認不得的內容，暫時不能在這裡修改，請找管理員。'; }
+  const full = s.keys.length >= s.max;
+  $('#sshCount').textContent = full ? `已經 ${s.keys.length} 把（上限 ${s.max}），要加新的請先刪掉一把` : `已有 ${s.keys.length} 把，最多 ${s.max} 把`;
+  $('#sshAdd').disabled = full || s.foreign; $('#sshKeyIn').disabled = full || s.foreign;
+}
+async function openSsh() {
+  $('#sshRes').textContent = ''; $('#sshKeyIn').value = ''; $('#sshIntro').textContent = '讀取中…'; $('#sshKeys').innerHTML = ''; $('#sshCmdBox').hidden = true;
+  $('#sshDlg').showModal();
+  try { renderSsh(await api('api/me/ssh-keys')); } catch (e) { $('#sshIntro').textContent = e.message; }
+}
+$('#sshAdd').onclick = async () => {
+  const key = $('#sshKeyIn').value.trim(), r = $('#sshRes');
+  if (!key) { r.style.color = 'var(--err)'; r.textContent = '先貼上公鑰（.pub 檔的整行內容）'; return; }
+  const b = $('#sshAdd'); b.disabled = true; r.style.color = ''; r.textContent = '加入中…';
+  try {
+    renderSsh(await api('api/me/ssh-keys', { key }));
+    $('#sshKeyIn').value = ''; r.style.color = 'var(--ok)'; r.textContent = '已加入 ✓ 現在就可以用上面的指令連線';
+  } catch (e) { r.style.color = 'var(--err)'; r.textContent = e.message; b.disabled = false; }
+};
+$('#sshCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#sshCmd').textContent); $('#sshCopy').textContent = '已複製'; setTimeout(() => { $('#sshCopy').textContent = '複製'; }, 1500); }
+  catch { getSelection().selectAllChildren($('#sshCmd')); }
+};
+$('#sshClose').onclick = () => $('#sshDlg').close();
+
+// ── 通知：伺服器推播（Web Push）＋通知清單。agent-web 是個人助理 app，各服務的通知都收在這裡 ──
+const NOTE_SEEN = 'aw-notes-seen';
+const seenTs = () => { try { return Number(localStorage.getItem(NOTE_SEEN)) || 0; } catch { return 0; } };
+const markSeen = ts => { try { localStorage.setItem(NOTE_SEEN, String(Math.max(ts || 0, seenTs()))); } catch {} };
+function setUnread(on) {
+  $('#menuBtn').classList.toggle('unread', on);
+  // 12-02：選單那一項裡面有狀態字，不能整個換掉 innerHTML（會把 #notesVal 砍掉）
+  $('#notesBtn').classList.toggle('has-unread', on);
+  const v = $('#notesVal'); if (v) { v.textContent = on ? '有未讀' : ''; v.className = 'mv' + (on ? ' warn' : ''); }
+}
+async function refreshUnread() {
+  try { const { notes } = await api('api/notifications?limit=1'); setUnread(!!notes[0] && notes[0].ts > seenTs()); } catch {}
+}
+const fmtNoteTime = ts => new Date(ts).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+function renderNotes(notes, hl) {
+  const box = $('#notesList'); box.innerHTML = '';
+  if (!notes.length) { const d = document.createElement('div'); d.className = 'note'; d.textContent = '還沒有通知。'; box.append(d); return; }
+  for (const n of notes) {
+    const el = document.createElement('div'); el.className = 'note-item' + (n.id === hl ? ' hl' : ''); el.id = 'note-' + n.id;
+    const t = document.createElement('div'); t.className = 'nt';
+    const ti = document.createElement('span'); ti.textContent = n.title;
+    const tm = document.createElement('time'); tm.textContent = fmtNoteTime(n.ts);
+    t.append(ti, tm);
+    const b = document.createElement('div'); b.className = 'nb'; b.textContent = n.body;
+    el.append(t, b);
+    if (n.source) { const s = document.createElement('div'); s.className = 'ns'; s.textContent = '來自 ' + n.source; el.append(s); }
+    if (n.url) { const a = document.createElement('a'); a.href = n.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = '開啟連結 ↗'; a.className = 'ns'; el.append(a); }
+    box.append(el);
+  }
+  if (hl) document.getElementById('note-' + hl)?.scrollIntoView({ block: 'nearest' });
+}
+const b64ToBytes = s => { const p = '='.repeat((4 - s.length % 4) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+async function pushSub() { const reg = await navigator.serviceWorker?.ready; return reg ? reg.pushManager.getSubscription() : null; }
+async function renderPush() {
+  const st = $('#pushSt'), on = $('#pushOn'), off = $('#pushOff'), test = $('#pushTest');
+  on.hidden = off.hidden = test.hidden = true;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    st.textContent = ios && !standalone ? 'iPhone／iPad 要先用 Safari「分享 → 加入主畫面」，再從主畫面的圖示打開，才能收推播。' : '這個瀏覽器不支援推播通知。下面的清單一樣看得到。';
+    return;
+  }
+  if (Notification.permission === 'denied') { st.textContent = '這個瀏覽器擋掉了本站的通知權限，要到瀏覽器（或系統）設定裡把通知打開。'; return; }
+  const sub = await pushSub().catch(() => null);
+  if (sub && Notification.permission === 'granted') { st.textContent = '✅ 這台裝置已開啟推播。'; off.hidden = test.hidden = false; }
+  else { st.textContent = '這台裝置還沒開啟推播：開了之後，週報、提醒等通知會直接跳出來，不用開著網頁。'; on.hidden = false; }
+}
+async function openNotes(hl) {
+  $('#pushRes').textContent = ''; $('#notesList').innerHTML = '<div class="note">讀取中…</div>';
+  if (!$('#notesDlg').open) $('#notesDlg').showModal();
+  renderPush();
+  try {
+    const { notes } = await api('api/notifications?limit=50');
+    renderNotes(notes, hl); if (notes[0]) markSeen(notes[0].ts); setUnread(false);
+  } catch (e) { $('#notesList').textContent = e.message; }
+  if (/^#notes/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+}
+$('#pushOn').onclick = async () => {
+  const r = $('#pushRes'); r.textContent = '設定中…';
+  try {
+    if (await Notification.requestPermission() !== 'granted') { r.textContent = '沒有允許通知。'; return renderPush(); }
+    const { publicKey } = await api('api/push');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    // 伺服器金鑰換過的舊訂閱要換新
+    if (sub && sub.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== publicKey) { await sub.unsubscribe(); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+    const j = await api('api/push/subscribe', { subscription: sub.toJSON() });
+    r.textContent = `已開啟 ✓（你的帳號共 ${j.devices} 台裝置會收到）`;
+  } catch (e) { r.textContent = '開啟失敗：' + e.message; }
+  renderPush();
+};
+$('#pushOff').onclick = async () => {
+  const r = $('#pushRes');
+  try {
+    const sub = await pushSub();
+    if (sub) { await api('api/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    r.textContent = '這台裝置已關閉推播（清單照樣看得到）。';
+  } catch (e) { r.textContent = '關閉失敗：' + e.message; }
+  renderPush();
+};
+$('#pushTest').onclick = async () => {
+  const r = $('#pushRes'); r.textContent = '送出中…';
+  try { const j = await api('api/push/test', {}); r.textContent = `已送到 ${j.sent}／${j.devices} 台裝置${j.failed ? `，${j.failed} 台失敗` : ''}。`; }
+  catch (e) { r.textContent = '送出失敗：' + e.message; }
+};
+$('#notesClose').onclick = () => $('#notesDlg').close();
+let toastTimer = null;
+function onNote(n) {
+  if (!n) return;
+  if ($('#notesDlg').open) { openNotes(n.id); return; }
+  setUnread(true);
+  $('#toastT').textContent = '🔔 ' + n.title; $('#toastB').textContent = n.body;
+  $('#toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 8000);
+  $('#toast').onclick = () => { $('#toast').hidden = true; openNotes(n.id); };
+}
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'open-notes') openNotes(e.data.id); });
+
+// ── 選單 ──
+// 右上選單裡跟 agent 有關的項目（重新啟動、開新對話、我的 agent、訂閱token）都以目前選定的 agent 為對象，選單上標出是哪一個（維護者 11-23）
+const PERM_TEXT = { ask: '每次問我', full: '全開不問', inherit: '跟著整台' };
+let hostPerm = 'ask', judgeInfo = null;
+function paintMenuAgent() {
+  const a = agents.find(x => x.id === current);
+  $('#sessBtn').hidden = !a?.remote;
+  const lab = $('#menuAgentLabel');
+  if (lab) lab.textContent = a ? `${nick(a)}（${PRODUCT[a.provider] || a.provider}${a.model ? ' · ' + a.model : ''}）` : '目前沒有選定 agent';
+  // 執行權限：直接顯示目前值，點一下循環切換（每次問我 → 全開 → 跟著整台），不用再開一層
+  const own = a?.permission || 'inherit', eff = a?.effectivePermission || hostPerm;
+  const pv = $('#permVal');
+  pv.textContent = own === 'inherit' ? `跟著整台（${PERM_TEXT[eff]}）` : PERM_TEXT[own];
+  pv.className = 'mv' + (eff === 'full' ? ' warn' : ' on');
+  $('#permBtn').title = '點一下切換：每次問我 → 全開不問 → 跟著整台設定（下次啟動這個 agent 生效）';
+  $('#tokenBtn').hidden = !tokenAvail;
+  $('#agentsBtn').hidden = !agentsAvail;
+  $('#sshBtn').hidden = !sshAvail;
+  $('#judgeBtn').hidden = $('#adminBtn').hidden;        // 整台的設定只有管理員
+  const jv = $('#judgeVal');
+  jv.textContent = judgeInfo ? (judgeInfo.on ? judgeInfo.model : '未啟用') : '…';
+  jv.className = 'mv' + (judgeInfo?.on ? ' on' : '');
+  const dark = (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+  $('#themeVal').textContent = dark ? '深色' : '淺色';
+  paintToolsBtn();
+  const nu = $('#notesBtn').classList.contains('has-unread');
+  $('#notesVal').textContent = nu ? '有未讀' : '';
+  $('#notesVal').className = 'mv' + (nu ? ' warn' : '');
+  if (tokenAvail) $('#tokenVal').textContent = '';
+}
+// 選單打開時順便把整台的狀態抓回來（管理員才看得到那幾項）
+async function loadHostInfo() {
+  if ($('#adminBtn').hidden) return;
+  try { const st = await api('api/admin/settings'); hostPerm = st.permission; judgeInfo = st.judge; paintMenuAgent(); } catch {}
+}
+// 執行權限：點一下換下一個
+async function cyclePerm() {
+  const a = agents.find(x => x.id === current); if (!a) return;
+  const order = canFull ? ['ask', 'full', 'inherit'] : ['ask', 'inherit'];
+  const next = order[(order.indexOf(a.permission || 'inherit') + 1) % order.length];
+  try {
+    const d = await api('api/me/agents/permission', { id: current, permission: next });
+    agents = d.agents; paintMenuAgent();
+  } catch (e) { say(e.message); }
+}
+// 訂閱用量（12-02 維護者）：選單打開時查目前 agent 的 5 小時／每週額度（後端 60 秒快取），點那兩行強制重查
+const USAGE_ROWS = [['u5', 'five', '5 小時'], ['u7', 'week', '本週']];
+let usageSeq = 0;
+async function loadUsage(fresh) {
+  const a = agents.find(x => x.id === current), seq = ++usageSeq;
+  for (const [k] of USAGE_ROWS) $(`#${k}Row`).hidden = !a;
+  if (!a) return;
+  for (const [k] of USAGE_ROWS) { $(`#${k}Val`).textContent = '查詢中…'; $(`#${k}Val`).className = 'mv'; }
+  let d; try { d = await api(`api/agents/${encodeURIComponent(a.id)}/usage${fresh ? '?fresh=1' : ''}`); } catch (e) { d = { error: e.message }; }
+  if (seq !== usageSeq) return;                    // 查的途中換了 agent 或又按了一次
+  for (const [k, f, label] of USAGE_ROWS) {
+    const w = d?.[f], v = $(`#${k}Val`), bar = $(`#${k}Bar`), row = $(`#${k}Row`);
+    if (!w) {
+      v.textContent = '查不到'; bar.style.width = '0'; bar.className = '';
+      row.title = (d?.unsupported || d?.error || `沒有${label}的額度資料`) + '（點一下重新查詢）';
+      continue;
+    }
+    const pct = Math.max(0, Math.min(100, Math.round(w.pct)));
+    v.textContent = `${pct}%${w.resets ? ' · ' + w.resets : ''}`;
+    v.className = 'mv' + (pct >= 90 ? ' warn' : '');
+    bar.style.width = pct + '%'; bar.className = pct >= 90 ? 'full' : pct >= 75 ? 'hi' : '';
+    row.title = `${label}額度已用 ${pct}%${w.resets ? `，${w.resets} 重設` : ''}（點一下重新查詢）`;
+  }
+}
+$('#menuBtn').onclick = e => { e.stopPropagation(); paintMenuAgent(); $('#menu').hidden = !$('#menu').hidden; if (!$('#menu').hidden) { loadHostInfo(); loadUsage(false); } };
+document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) $('#menu').hidden = true; });
+async function menuAct(act) {
+  const name = agents.find(a => a.id === current)?.name;
+  if (act === 'perm') { await cyclePerm(); return; }
+  if (act === 'theme') {
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const cur = document.documentElement.dataset.theme || (dark ? 'dark' : 'light');
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next; try { localStorage.setItem('aw-theme', next); } catch {}
+    paintMenuAgent();
+    return;
+  }
+  if (act === 'admin') { location.href = 'admin'; return; }
+  if (act === 'reload') { reloadApp(); return; }   // 安裝成 App 後沒有瀏覽器的重新整理鈕，從這裡做
+  if (act === 'token') { openToken(); return; }
+  if (act === 'judge') { openJudge(); return; }
+  if (act === 'agents') { openAgents(); return; }
+  if (act === 'sessions') { openSessions(); return; }
+  if (act === 'ssh') { openSsh(); return; }
+  if (act === 'notes') { openNotes(); return; }
+  if (act === 'tools') {
+    showTools = !showTools;
+    try { localStorage.setItem('aw-tools', showTools ? '1' : '0'); } catch {}
+    paintToolsBtn(); paintMenuAgent();
+    connect();            // 重新拉一次畫面紀錄，照新設定重畫
+    return;
+  }
+  if (act === 'logout') {
+    try { await api('api/logout', {}); } catch {}
+    try { google.accounts.id.disableAutoSelect(); } catch {}
+    showLogin();
+    return;
+  }
+  if (act === 'restart' && !await ask(`重新啟動「${name}」的程序？對話記憶會保留。`, { yes: '重新啟動' })) return;
+  if (act === 'new' && !await ask(`「${name}」開新對話？畫面紀錄會清空，agent 不會記得之前的內容。`, { yes: '開新對話', danger: true })) return;
+  try { await api(`api/agents/${current}/${act}`, {}); } catch (err) { say(err.message); }
+}
+$('#menu').addEventListener('click', e => {
+  const act = e.target.closest?.('[data-act]')?.dataset.act; if (!act) return;   // 按鈕裡有標 agent 名的 span，點到 span 也要算
+  if (act === 'usage') { loadUsage(true); return; }                                       // 重查用量：留在選單裡
+  if (act === 'perm' || act === 'theme' || act === 'tools') { menuAct(act); return; }   // 切換類：留在選單裡看結果
+  $('#menu').hidden = true;
+  menuAct(act);
+});
+
+// ── 語音（免持）模式 ──
+// 流程：一直聽 → 一句話講完就送出（或當成本地指令）→ agent 工作中照樣聽（可以說「停止」）
+// → 回合結束念出最後一段回覆 → 念完自動再聽。提問卡片會念出題目和選項，用講的回答。
+// 念的時候不收音（車內喇叭會被麥克風收回去），所以回覆太長只念一段，說「繼續」念下一段。
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const V = {
+  on: false, rec: null, listening: false, speaking: false, heardFinal: '', lastStart: 0, backoff: 0,
+  restartTimer: null, utts: [], speakTimer: null, wakeLock: null, ctx: null, voice: null,
+  lastReply: '', rest: '', vq: null, workTick: null, sentAt: 0, readSeq: 0, preparing: false,
+  ptt: false, pttStart: 0, pttHeldMs: 0, pttText: '', interim: '', pttWaiters: [], endWaiters: [], permDenied: false,
+  lastInputVoice: false,
+};
+const READ_LIMIT = 360;     // 一次最多念幾個字，其餘說「繼續」
+const NUM = { '一': 1, '二': 2, '兩': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  V.voice = vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /zh[-_](Hant|HK)/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+// 提示音（WebAudio，不影響收音）
+function beep(kind) {
+  try {
+    V.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const seq = { listen: [[880, .07]], sent: [[660, .07], [990, .09]], done: [[990, .07], [660, .1]], tick: [[520, .05]], err: [[300, .2]] }[kind] || [[700, .08]];
+    let t = V.ctx.currentTime;
+    for (const [f, d] of seq) {
+      const o = V.ctx.createOscillator(), g = V.ctx.createGain();
+      o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.18, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+      o.connect(g).connect(V.ctx.destination); o.start(t); o.stop(t + d + .02); t += d + .03;
+    }
+  } catch {}
+}
+
+// Markdown → 念得出來的純文字
+function toSpeech(src) {
+  let out = [], inFence = false, inTable = false;
+  for (let line of String(src || '').split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) { if (!inFence) out.push('（程式碼略過）'); inFence = !inFence; continue; }
+    if (inFence) continue;
+    if (/^\s*\|.*\|\s*$/.test(line)) { if (!inTable) out.push('（表格略過）'); inTable = true; continue; }
+    inTable = false;
+    line = line.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1').replace(/https?:\/\/\S+/g, '（網址）')
+      .replace(/`([^`]+)`/g, '$1').replace(/\*\*|__|~~/g, '').replace(/(^|\s)\*(\S)/g, '$1$2')
+      .replace(/^\s*#{1,6}\s+/, '').replace(/^\s*>\s?/, '').replace(/^\s*[-*•]\s+/, '').replace(/^\s*(\d+)[.)]\s+/, '$1，')
+      .replace(/[→⇒]/g, '到').replace(/^\s*(-{3,}|\*{3,})\s*$/, '').trim();
+    if (line) out.push(/[。！？!?：:；;，,]$/.test(line) ? line : line + '。');
+  }
+  return out.join('').replace(/\s+/g, ' ').trim();
+}
+// 念之前最後一道過濾：路徑只念最後一段、雜湊拿掉（改寫模型偶爾會漏）
+function sayable(c) {
+  return String(c).replace(/`/g, '')
+    .replace(/(^|[\s(（「，、])~?\.{0,2}\/(?:[\w.@-]+\/)*([\w.@-]+)\/?/g, (_, pre, last) => pre + last)
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/gi, '');
+}
+// 切成一段一段念（Chrome 一句太長會被截斷）
+function chunks(text) {
+  const parts = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [text];
+  const out = []; let cur = '';
+  for (const p of parts) { if ((cur + p).length > 110 && cur) { out.push(cur); cur = ''; } cur += p; }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+// 只念前 READ_LIMIT 字，從句子邊界切開，剩下的留給「繼續」
+function splitForReading(text) {
+  if (text.length <= READ_LIMIT) return [text, ''];
+  let cut = -1;
+  for (const m of text.slice(0, READ_LIMIT).matchAll(/[。！？!?；;]/g)) cut = m.index + 1;
+  if (cut < READ_LIMIT / 3) cut = READ_LIMIT;
+  return [text.slice(0, cut), text.slice(cut)];
+}
+
+function speak(text, done) {
+  if (!('speechSynthesis' in window)) { done?.(); return; }
+  if (V.ptt) { untilPttReleased().then(() => speak(text, done)); return; }   // 按著說話時不出聲，放開再念
+  speechSynthesis.cancel(); clearTimeout(V.speakTimer);
+  V.speaking = true; paintVoice();
+  const list = chunks(text); V.utts = [];
+  const finish = () => {
+    if (!V.speaking) return;
+    V.speaking = false; V.utts = []; clearTimeout(V.speakTimer); paintVoice();
+    done?.();
+  };
+  list.forEach((c, i) => {
+    const u = new SpeechSynthesisUtterance(sayable(c));
+    u.lang = 'zh-TW'; if (V.voice) u.voice = V.voice; u.rate = 1.1;
+    if (i === list.length - 1) { u.onend = finish; u.onerror = finish; }
+    V.utts.push(u);   // 留參考，免得被回收後 onend 不觸發
+    speechSynthesis.speak(u);
+  });
+  // 保險：onend 沒觸發時依字數估時間收尾
+  V.speakTimer = setTimeout(finish, text.length * 260 + 4000);
+}
+function stopSpeaking() {
+  try { speechSynthesis.cancel(); } catch {}   // 旗標已被守門計時器清掉但聲音還在時，也要停得下來
+  if (!V.speaking) return;
+  V.speaking = false; V.utts = []; clearTimeout(V.speakTimer);
+  paintVoice();
+}
+
+// ── 收音：對講機模式（按住才收音，放開就停止並送出；不會自己開麥）──
+function scheduleListen() {}            // 舊的「念完自動再聽」入口，對講機模式不用
+function stopListening() {             // 中斷收音（離開語音、切到背景）：這段不送出
+  if (V.rec && V.listening) { V.aborted = true; try { V.rec.abort(); } catch {} }
+  V.listening = false; V.ptt = false;
+}
+// 接上一段辨識結果：新段落開頭跟舊結尾重疊的字只留一次；整段重複就不接
+function mergeOverlap(a, b) {
+  a = a || ''; b = (b || '').trim();
+  if (!b) return a;
+  if (!a) return b;
+  const A = a.replace(/\s+/g, ''), B = b.replace(/\s+/g, '');
+  if (A.endsWith(B)) return a;
+  if (B.startsWith(A)) return b;                       // 新段落已經包含整段舊的
+  for (let k = Math.min(A.length, B.length); k >= 2; k--) if (A.endsWith(B.slice(0, k))) return a + b.slice(b.length - (B.length - k));
+  return a + b;
+}
+// 瀏覽器辨識的錯誤碼 → 看得懂的話（Web Speech API SpeechRecognitionErrorEvent）
+const REC_ERR = {
+  network: '網路不穩，語音辨識連不上（它要連網才能辨識）',
+  'audio-capture': '抓不到麥克風，可能被導航或通話佔用',
+  aborted: '辨識被中斷了',
+  'language-not-supported': '這個瀏覽器不支援中文辨識',
+  'bad-grammar': '辨識設定有問題',
+};
+// 語音與打字共用同一個輸入框；錯誤也留在那裡，讓使用者能直接改字送出。
+function showHeardErr(msg) {
+  V.errShown = true;
+  setComposerText(msg, true);
+}
+function clearHeardErr() {
+  V.errShown = false;
+  input.classList.remove('voice-error');
+}
+// 開始收音：上一段還沒收乾淨時 start() 會丟 InvalidStateError，以前被 catch 吃掉＝按了完全沒反應
+// 等辨識器真的 end（onend 會叫醒這裡）；逾時就算了，由呼叫端再試一次
+function untilRecEnded(ms) {
+  if (!V.listening) return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(t); V.endWaiters = V.endWaiters.filter(f => f !== done); resolve(); };
+    const t = setTimeout(done, ms);
+    V.endWaiters.push(done);
+  });
+}
+// 12-02：點一下切模式會先 abort 掉那一小段收音，使用者馬上再按住時辨識器常常還在釋放，
+// start() 就丟 InvalidStateError。以前只盲等 250ms 試一次，不夠就放棄，於是跳出
+// 「麥克風還沒放開」——其實是程式自己沒等乾淨。改成**等 onend 真的來**再開，最多試四輪。
+// ★第二輪起直接丟掉整個辨識器、換一個新的（12-02 第二次修）：
+//   SpeechRecognition 卡住時有可能**根本不送 onend**，V.listening 就永遠是 true，
+//   之後每次按都注定失敗——使用者看到的就是「一直沒辦法語音輸入」。重建是唯一能脫困的辦法。
+function dropRec() {
+  const r = V.rec; V.rec = null; V.listening = false;
+  if (!r) return;
+  try { r.onend = r.onresult = r.onerror = null; } catch {}
+  try { r.abort(); } catch {}
+}
+async function startRec() {
+  for (let i = 0; i < 4; i++) {
+    if (!V.ptt) return;                          // 這中間使用者已經放開了
+    const r = ensureRec();
+    try { r.start(); V.listening = true; paintVoice(); return; } catch {}
+    V.aborted = true;                            // 叫停上一段，它的結果不算數
+    try { r.abort(); } catch {}
+    await untilRecEnded(600);
+    V.aborted = false;                           // 旗標留著會讓下一段結果在 onend 被丟掉
+    V.listening = false;                         // 等不到 onend 也當它結束，不然下一輪又白等
+    if (i >= 1) dropRec();                       // 還是開不起來：整個換新的
+    await new Promise(res => setTimeout(res, 60));
+  }
+  if (!V.ptt) return;
+  dropRec(); V.ptt = false; beep('err');
+  showHeardErr('麥克風被佔用了。檢查是不是還有另一個分頁開著 agent-web，或導航、通話正在用麥克風');
+  paintVoice();
+}
+
+function untilPttReleased() { return V.ptt ? new Promise(r => V.pttWaiters.push(r)) : Promise.resolve(); }
+function ensureRec() {
+  if (V.rec) return V.rec;
+  const r = new SR();
+  // Android Chrome 的連續模式會把同一段結果重複送（「你看一下你看一下」），改用單句模式；
+  // 按著時停頓結束了就自動接著聽（onend），接上時把重疊的字去掉
+  r.lang = 'zh-TW'; r.continuous = !/Android/i.test(navigator.userAgent); r.interimResults = true; r.maxAlternatives = 1;
+  r.onresult = e => {
+    // 每次都從頭重算這一段的結果（不要累加），避免同一句被加兩次
+    let fin = '', interim = '';
+    for (let i = 0; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) fin = mergeOverlap(fin, t); else interim += t;
+    }
+    V.heardFinal = fin;
+    V.interim = interim;
+    setComposerText((V.pttText + V.heardFinal + interim) || '');
+  };
+  r.onerror = e => {
+    const code = e.error || 'unknown';
+    if (code === 'not-allowed' || code === 'service-not-allowed') {
+      V.permDenied = true; V.ptt = false; beep('err');
+      showHeardErr('請在瀏覽器設定允許麥克風，再按住圓圈說話。');
+      return;
+    }
+    if (code === 'no-speech') return;            // finishPtt 已經會說「沒聽到」
+    // 其餘錯誤以前被吃掉、畫面完全沒反應（2026-11-20 維護者 行駛中回報）：一律顯示並嗶一聲
+    V.netFails = code === 'network' ? (V.netFails || 0) + 1 : 0;
+    V.recFailed = true;                          // 只擋「自動接著聽」；手指放開時照樣走 finishPtt 收尾
+    if (code === 'aborted' || code === 'audio-capture') setTimeout(() => { if (!V.ptt) dropRec(); }, 0);   // 壞掉的辨識器別留著卡下一次
+    beep('err');
+    showHeardErr((REC_ERR[code] || ('辨識失敗（' + code + '）')) + (V.netFails >= 2 || !navigator.onLine ? '；先用打字比較快' : ''));
+    paintVoice();
+  };
+  r.onend = () => {
+    V.listening = false;
+    { const ws = V.endWaiters.splice(0); ws.forEach(f => f()); }   // startRec 在等它真的結束
+    if (V.aborted) { V.aborted = false; V.heardFinal = ''; V.interim = ''; V.pttText = ''; paintVoice(); return; }
+    V.pttText = mergeOverlap(V.pttText, V.heardFinal); V.heardFinal = '';
+    // 還按著：Android 停頓一下就會自己結束辨識，接著聽，放開時一起送出
+    if (V.ptt && !V.permDenied && !V.recFailed) { try { r.start(); V.listening = true; return; } catch {} }
+    if (!V.ptt) finishPtt();
+  };
+  return V.rec = r;
+}
+// 一顆按鈕兩種用法（12-02 維護者：「語音模式、文字模式切換的按鈕，同時按著不放的時候，
+// 它也是語音輸入的對講機。因此他要一個按鈕同時可以表達」）：
+//   點一下（<280 ms）＝切換語音模式／文字模式
+//   按著不放       ＝對講機，放開送出
+// ★按下去就開始收音、不等判斷：等 280 ms 才開始會吃掉第一個字。點一下的話在放開時把這段丟掉。
+const TAP_MS = 280;
+function pttDown(e) {
+  e?.preventDefault?.();
+  if (V.ptt) return;
+  V.pttVoiceMode = V.on;                       // 按下去的當下是哪個模式，放開時照這個決定怎麼送
+  V.permDenied = false;
+  // 按下去就打斷正在念的，還在整理或串流中的那段也作廢
+  if (V.speaking || V.preparing) { V.readSeq++; V.preparing = false; V.rest = ''; }
+  stopSpeaking();
+  V.ptt = true; V.pttStart = Date.now();
+  V.pttText = ''; V.heardFinal = ''; V.interim = ''; V.aborted = false; V.recFailed = false;
+  clearHeardErr();
+  setComposerText(navigator.onLine ? '' : '網路斷線中，辨識可能收不到——講完若沒出字請改用打字');
+  beep('listen');
+  startRec();
+  paintVoice();
+}
+function pttUp() {
+  if (!V.ptt) return;
+  V.ptt = false; V.pttHeldMs = Date.now() - V.pttStart;
+  if (V.pttHeldMs < TAP_MS) {                  // 點一下：這段收音不算數，改成切換模式
+    V.aborted = true;                          // onend 看到這個旗標就把結果丟掉
+    if (V.rec && V.listening) { try { V.rec.abort(); } catch {} }
+    V.pttText = ''; V.heardFinal = ''; V.interim = '';
+    setComposerText(''); clearHeardErr();
+    if (V.on) exitVoice(true); else enterVoice();
+    paintVoice();
+    return;
+  }
+  // stop（不是 abort）：講到一半的那句會補成最終結果，再進 onend → finishPtt
+  if (V.rec && V.listening) { try { V.rec.stop(); } catch { finishPtt(); } }
+  else finishPtt();
+  paintVoice();
+}
+function finishPtt() {
+  const text = (V.pttText || V.interim || '').trim();
+  V.pttText = ''; V.interim = ''; V.heardFinal = '';
+  paintVoice();
+  // 文字模式按住說話＝語音輸入：字進輸入框、照一般送出（不朗讀回覆、不吃「繼續」這類語音指令）；
+  // 語音模式才走 onUtterance（語音指令＋朗讀回覆）。
+  if (text) { clearHeardErr(); if (V.pttVoiceMode) onUtterance(text); else { setComposerText(text); sendMsg(); } }
+  else if (V.pttHeldMs > 400 && !V.permDenied && !V.errShown) { beep('err'); setComposerText('沒聽到，再按住說一次', true); }
+  // 按著的時候延後的朗讀，放開後才念（onUtterance 已先把過時的回覆作廢）
+  const ws = V.pttWaiters.splice(0); ws.forEach(f => f());
+}
+
+// 語音送出的內容與回覆仍保留在對話卡片；辨識中的字則即時顯示在共同輸入框。
+function voiceLogAdd(kind, text, ask = '') {
+  text = String(text || '').trim();
+  if (!text) return;
+  const row = el('article', 'v-entry ' + kind);
+  const head = el('div', 'v-entry-head', kind === 'user' ? '你說' : '回應');
+  if (kind === 'reply' || kind === 'user') {
+    const replay = el('button', 'v-read', '🔊 朗讀'); replay.type = 'button';
+    replay.onclick = () => { V.readSeq++; V.preparing = false; stopSpeaking(); readSummary(text, ask, 'voice'); };
+    head.append(replay);
+  }
+  const body = el('div', 'v-entry-body');
+  if (kind === 'reply') { body.classList.add('msg-text'); body.innerHTML = md(text); }
+  else body.textContent = text;
+  row.append(head, body);
+  const log = $('#vLog'); log.append(row); log.scrollTop = log.scrollHeight;
+}
+function renderVoiceLog() {
+  const log = $('#vLog'); log.textContent = '';
+  for (const it of items) {
+    if (it.t === 'user' && it.text) voiceLogAdd('user', it.text);
+    else if (it.t === 'text' && it.text && it.done !== false) voiceLogAdd('reply', it.text);
+  }
+}
+
+// ── 講的話怎麼處理 ──
+const norm = s => String(s || '').replace(/[\s，。！？、,.!?；;：:「」"'（）()]/g, '').toLowerCase();
+function agentAliases(a) {
+  const first = a.name.split(/\s+/)[0];
+  return [first, a.provider, a.provider === 'claude' ? '克勞德' : '扣得克斯', a.id].map(norm).filter(Boolean);
+}
+function matchAgent(t) {
+  let best = null, len = 0;
+  for (const a of agents) for (const al of agentAliases(a)) if (t.includes(al) && al.length > len) { best = a; len = al.length; }
+  return best;
+}
+
+async function onUtterance(raw) {
+  const t = norm(raw);
+  if (!t) return;
+  setComposerText(raw);
+  // 本地指令（短句才算，免得一般指令裡剛好有這些字）
+  if (t.length <= 8) {
+    if (/^(停止|停|暫停|中斷|stop|停下來|不要做了)$/.test(t)) { await voiceStop(); return; }
+    if (/^(重複|再說一次|再念一次|重念|重講|沒聽清楚|聽不清楚|你說什麼|再問一次)$/.test(t)) {
+      if (V.vq) { askNext(true); return; }        // 正在問你問題：重念題目與選項
+      speak(V.lastReply || '還沒有回覆可以念'); return;
+    }
+    if (/^(繼續|後面|繼續念|然後呢)$/.test(t) && V.rest) { readMore(); return; }
+    if (/^(結束語音|關閉語音|離開語音|結束駕駛模式|語音關閉|關掉語音)$/.test(t)) { exitVoice(true); return; }
+    if (/^(狀態|進度|做到哪|現在怎樣|好了沒|好了嗎)$/.test(t)) { speak(statusSentence()); return; }
+  }
+  const sw = t.match(/^(切換到?|切到|換到|換成|叫)(.+)$/);
+  if (sw && t.length <= 14) {
+    const a = matchAgent(sw[2]);
+    if (a) { if (a.id !== current) { select(a.id); } speak(`切換到${a.name.split(/\s+/)[0]}`); return; }
+  }
+  if (V.vq) { answerByVoice(raw, t); return; }
+  V.readSeq++; V.preparing = false; stopSpeaking();   // 新的話進來，還在整理或念到一半的舊回覆都不念了
+  if (t.length <= 15) {
+    const r = await post('api/voice/route', { text: raw, status }, 3000);
+    if (r && r.action && r.action !== 'send' && r.confidence >= 0.8) { runVoiceAction(r.action); return; }
+  }
+  try {
+    V.lastInputVoice = true;
+    voiceLogAdd('user', raw);
+    const r = await api(`api/agents/${current}/send`, { text: raw, voice: true });
+    setComposerText('');
+    V.sentAt = Date.now(); beep('sent');
+  } catch (e) { beep('err'); speak('送出失敗，' + e.message); }
+}
+
+async function post(path, body, ms) {
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), ms);
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Web': '1' }, body: JSON.stringify(body) });
+    clearTimeout(to); return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+function runVoiceAction(act) {
+  if (act === 'stop') return voiceStop();
+  if (act === 'repeat') return speak(V.lastReply || '還沒有回覆可以念');
+  if (act === 'more') return V.rest ? readMore() : speak('沒有了');
+  if (act === 'status') return speak(statusSentence());
+  if (act === 'exit') return exitVoice(true);
+  if (act.startsWith('switch:')) {
+    const a = agents.find(x => x.id === act.slice(7));
+    if (a) { if (a.id !== current) select(a.id); speak(`切換到${a.name.split(/\s+/)[0]}`); }
+  }
+}
+
+function statusSentence() {
+  const a = agents.find(x => x.id === current);
+  const name = a ? a.name.split(/\s+/)[0] : '';
+  if (status === 'working') {
+    const sec = workStart ? Math.round((Date.now() - workStart) / 1000) : 0;
+    const lastTool = items.findLast(x => x.t === 'tool');
+    return `${name}還在工作，${sec} 秒了${lastTool && !lastTool.done ? '，正在用 ' + lastTool.name : ''}`;
+  }
+  if (status === 'waiting') return `${name}在等你回答問題`;
+  return `${name}${STATUS_TEXT[status] || status}`;
+}
+
+async function voiceStop() {
+  stopSpeaking(); V.rest = '';
+  if (status === 'working' || status === 'waiting') {
+    try { await api(`api/agents/${current}/interrupt`, {}); } catch {}
+    speak('好，停止');
+  } else speak('好');
+}
+
+function readMore() {
+  const [now, rest] = splitForReading(V.rest);
+  V.rest = rest;
+  // 文字模式（圈選朗讀）沒有語音指令可以說「繼續」，所以一段念完自動接下一段
+  if (V.textRead) { speak(now, () => { if (V.rest && V.textRead) readMore(); }); return; }
+  speak(now + (rest ? '。後面還有，要聽請說繼續。' : ''));
+}
+// 這段回覆適不適合直接念：plain 直接念、heavy 一定改寫、borderline 讓 Jev 判斷
+function speechLevel(t) {
+  const plain = toSpeech(t);
+  if (/```|https?:\/\/|^\s*\|.*\|\s*$/m.test(t)) return 'heavy';
+  if (/(^|[\s(（「])~?\.{0,2}\/[\w.@-]+\/[\w.\/@-]+|[A-Za-z]:\\/.test(t)) return 'heavy';          // 路徑
+  if (/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i.test(t) || /\d{6,}/.test(t)) return 'heavy';  // 雜湊、長數字
+  if (plain.length > 260) return 'heavy';
+  const ascii = (plain.match(/[A-Za-z]/g) || []).length;
+  const items = (t.match(/^\s*([-*•]|\d+[.)])\s+/gm) || []).length;
+  const idents = /\b[a-z]+[A-Z]\w*\b|\b\w+_\w+\b|\b[\w-]+\.(m?js|ts|py|pl|pm|json|md|conf|sh|html|css|ya?ml|toml|txt|log|deb)\b/.test(t);
+  if (plain.length > 140 || ascii > plain.length * 0.15 || items > 3 || idents) return 'borderline';
+  return 'plain';
+}
+function speakText(plain) { V.lastReply = plain; V.rest = plain; readMore(); }
+
+// 串流朗讀：片段一到就排進 speechSynthesis，最後一句念完才算結束
+function streamSpeaker() {
+  speechSynthesis.cancel(); clearTimeout(V.speakTimer);
+  V.speaking = true; V.utts = []; paintVoice();
+  let pending = 0, closed = false, buf = '', all = '', finished = false, queued = 0;
+  const finish = () => {
+    if (finished) return; finished = true;
+    V.speaking = false; V.utts = []; clearTimeout(V.speakTimer); paintVoice();
+  };
+  // 守門：要算「已經排進去還沒念完」＋「還沒排進去」的字數。只算 buf 的話，念到一半（例如摘要
+  // 有十幾秒）就會被當成念完，旗標一清、停止鈕消失，而且那時候按停止也停不下來（11-20 維護者 回報）。
+  const guard = () => { clearTimeout(V.speakTimer); V.speakTimer = setTimeout(() => V.ptt ? guard() : finish(), Math.max(8000, (queued + buf.length) * 260 + 6000)); };
+  let held = [];
+  const say = c => {
+    c = c.trim(); if (!c || finished || !V.speaking) return;   // 被按下打斷（stopSpeaking）後就不再念
+    if (V.ptt) {                       // 按著說話時不出聲，放開再一起念；先算進 pending，免得被當成念完
+      if (!held.length) untilPttReleased().then(() => { const h = held; held = []; pending -= h.length; h.forEach(say); if (closed && pending <= 0) finish(); });
+      held.push(c); pending++; return;
+    }
+    const u = new SpeechSynthesisUtterance(sayable(c));
+    u.lang = 'zh-TW'; if (V.voice) u.voice = V.voice; u.rate = 1.1;
+    pending++; queued += c.length;
+    u.onend = u.onerror = () => { pending--; queued = Math.max(0, queued - c.length); if (closed && pending <= 0) finish(); };
+    V.utts.push(u); speechSynthesis.speak(u); guard();
+  };
+  return {
+    push(t) {
+      if (finished) return;
+      buf += t; all += t;
+      let m;
+      while ((m = buf.match(/^[\s\S]*?[。！？!?；;\n]/)) && m[0].length >= 6) { say(m[0]); buf = buf.slice(m[0].length); }
+      if (buf.length > 80) { say(buf); buf = ''; }
+      guard();
+    },
+    end() { if (finished) return; say(buf); buf = ''; closed = true; if (pending <= 0) finish(); },
+    get text() { return all; },
+    get finished() { return finished; },
+  };
+}
+// 摘要式朗讀。mode='voice'：語音模式念回覆（寫進語音面板）；mode='text'：文字模式念圈選的字。
+// 兩邊共用同一條管線（toSpeech → 判斷要不要改寫 → api/voice/speech 串流邊收邊念）。
+async function readSummary(text, ask, mode) {
+  const voice = mode !== 'text';
+  const live = () => (voice ? V.on : V.textRead);   // 還要不要繼續念（語音模式離開、文字朗讀被停都算不要）
+  const plain = toSpeech(text);
+  if (!plain) { const m = voice ? '完成了' : '這段沒有念得出來的文字'; V.lastReply = m; speak(m); return; }
+  const level = speechLevel(text);
+  if (level === 'plain') { speakText(plain); return; }
+  const seq = ++V.readSeq;
+  V.preparing = true; paintVoice(); paintTextRead();
+  let r = null, sp = null;
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const res = await fetch('api/voice/speech', { method: 'POST', credentials: 'same-origin', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Agent-Web': '1' }, body: JSON.stringify({ text, ask, borderline: level === 'borderline' }) });
+    if ((res.headers.get('content-type') || '').includes('ndjson')) {
+      // 邊收邊念；中途又講了新的話就停
+      const rd = res.body.getReader(), dec = new TextDecoder(); let acc = '';
+      for (;;) {
+        const { value, done } = await rd.read(); if (done) break;
+        if (seq !== V.readSeq || !live()) { ctl.abort(); sp && stopSpeaking(); return; }
+        acc += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = acc.indexOf('\n')) >= 0) {
+          const ev = JSON.parse(acc.slice(0, nl)); acc = acc.slice(nl + 1);
+          if (ev.t === 'delta') { if (!sp) { V.preparing = false; paintTextRead(); sp = streamSpeaker(); } sp.push(ev.text); }
+          else r = ev;
+        }
+      }
+    } else r = await res.json();
+  } catch {}
+  clearTimeout(to);
+  if (seq !== V.readSeq || !live()) { if (sp) stopSpeaking(); return; }      // 等的時候又講了新的話，這段就不念了
+  V.preparing = false; paintTextRead();
+  if (sp) { sp.end(); V.lastReply = r?.speech || sp.text; V.rest = ''; return; }
+  if (r?.direct) speakText(plain);
+  else if (r?.speech) speakText(r.speech);
+  else {
+    // 改寫失敗：念開頭一段就好，細節看螢幕
+    const [head] = splitForReading(plain.slice(0, 200));
+    V.lastReply = head; V.rest = ''; speak(head + (voice ? '。細節請看螢幕。' : ''));
+  }
+}
+function readReply(text, ask) { return readSummary(text, ask, 'voice'); }
+
+// ── 用講的回答提問卡片 ──
+// again＝重念同一題（12-02 維護者：「你對我的問句也要讓我可以選起來讀一次，
+// 因為有時候沒有聽到你的問題是什麼意思」）
+function askNext(again) {
+  const { item, idx } = V.vq;
+  const q = item.questions[idx];
+  const opts = (q.options || []).map((o, i) => `${i + 1}，${o.label}`).join('；');
+  let say = `${item.questions.length > 1 ? `第 ${idx + 1} 題，` : ''}${q.question}`;
+  const sep = /[。？！?!]$/.test(say) ? '' : '。';
+  if (opts) say += `${sep}選項：${opts}。請說號碼${q.multiSelect ? '，可以說好幾個' : ''}${q.allowOther ? '，或直接說答案' : ''}。`;
+  else say += `${sep}請直接說答案。`;
+  say += '不想回答就說略過。';
+  V.lastAsk = say;                     // 說「重複」要再念這一題，不是念上一則回覆
+  if (!again) voiceLogAdd('reply', say);
+  speak(say);
+}
+function parseNumbers(t) {
+  const out = [];
+  for (const m of t.matchAll(/第?([1-9]|10|[一二兩三四五六七八九十])個?/g)) out.push(/\d/.test(m[1]) ? +m[1] : NUM[m[1]]);
+  return [...new Set(out)];
+}
+async function answerByVoice(raw, t) {
+  const { item } = V.vq;
+  if (/^(略過|跳過|算了|不用了|不要|取消)$/.test(t)) {
+    V.vq = null; submitAnswer(item, null, true); speak('好，略過'); return;
+  }
+  const q = item.questions[V.vq.idx];
+  const opts = q.options || [];
+  let picked = [];
+  const nums = opts.length ? parseNumbers(t).filter(n => n >= 1 && n <= opts.length) : [];
+  // 只有號碼（像「二」「第二個」「一和三」）才當號碼，免得答案本身含數字
+  // 位置說法由程式對應（Jev 對位置不穩）
+  if (opts.length && /^(用|選|就)?(最後(面)?(那|一)?個?|後面那個|最下面那個)(好了|吧)?$/.test(t)) picked = [opts[opts.length - 1].label];
+  else if (opts.length && /^(用|選|就)?(最前面?(那|一)?個?|前面那個|第一個|最上面那個)(好了|吧)?$/.test(t)) picked = [opts[0].label];
+  else if (nums.length && t.replace(/第|個|和|跟|還有|與|號|選項|選|[1-9]|10|[一二兩三四五六七八九十]/g, '').length <= 2) picked = nums.map(n => opts[n - 1].label);
+  if (!picked.length) {
+    for (const o of opts) { const l = norm(o.label); if (l.length >= 2 && (t.includes(l) || (t.length >= 2 && l.includes(t)))) picked.push(o.label); }
+    if (!q.multiSelect) picked = picked.slice(0, 1);
+  }
+  if (!picked.length && opts.length) {
+    const vq = V.vq; V.preparing = true; paintVoice();
+    const r = await post('api/voice/answer', { text: raw, question: { question: q.question, options: opts, multiSelect: q.multiSelect } }, 3000);
+    V.preparing = false;
+    if (V.vq !== vq) return;                  // 等的時候問題已經在別處回答了
+    if (r?.labels?.length) picked = r.labels;
+  }
+  if (!picked.length) {
+    if (q.allowOther || !opts.length) picked = [raw.trim()];
+    else { speak('沒聽懂，請說選項的號碼，或說略過'); return; }
+  }
+  V.vq.answers[q.id] = q.multiSelect ? picked : picked[0];
+  V.vq.idx++;
+  if (V.vq.idx < item.questions.length) { speak(`好，${picked.join('、')}。`, () => V.vq && askNext()); return; }
+  const answers = V.vq.answers; V.vq = null;
+  submitAnswer(item, answers, false);
+  speak(`好，${picked.join('、')}`);
+}
+
+// ── SSE 事件掛勾 ──
+function voiceOnItem(it) {
+  // 12-02 維護者：「在語音模式的時候，你必須把你的回應複頌出來，因為語音模式是應用在開車的時候，
+  // 我沒辦法看螢幕，只能用聽的，也沒辦法打字，所以要用說的。」
+  // ★所以只看「語音模式開著沒有」。以前還要求這一輪是按通話鍵送出的（V.lastInputVoice），
+  //   結果用打字、用提問卡片、或別的 agent 注入進來的那一輪，回覆就不會念——開車時等於靜音。
+  //   碰輸入框仍然會停掉「正在念的那一段」（muteVoiceForApp），但下一輪的回覆照念。
+  if (!V.on) return;
+  // 核准不能用講的（辨識錯一個字就放行了），只提醒看畫面
+  if (it.t === 'question' && !it.answer && it.approval) { beep('done'); speak('有一個動作要你看畫面核准。'); return; }
+  if (it.t === 'question' && !it.answer) {
+    V.vq = { item: it, idx: 0, answers: {} };
+    beep('done'); askNext(); return;
+  }
+  if (it.t === 'turn') {
+    V.vq = null;
+    if (it.interrupted) return;                       // 「停止」時已經講過了
+    if (!it.ok) { beep('err'); speak('失敗了，' + toSpeech(it.error || '').slice(0, 120)); return; }
+    // 這一回合最後一段文字回覆（中間「我先查一下」之類的不念）
+    let reply = '', ask = '';
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].t === 'user') { ask = items[i].text; break; }
+      if (!reply && items[i].t === 'text' && items[i].text) reply = items[i].text;
+    }
+    if (reply) voiceLogAdd('reply', reply, ask);
+    beep('done'); readReply(reply, ask);
+  }
+}
+
+// 使用者動手打字／送出／選答案時，代表他要接話：停掉正在念的那一段、取消語音問答。
+// （不是永久靜音——語音模式只要還開著，下一輪的回覆照念，見 voiceOnItem。）
+function muteVoiceForApp() {
+  if (!V.on) return;
+  V.lastInputVoice = false; V.vq = null; V.readSeq++; V.preparing = false; V.rest = '';
+  stopSpeaking();
+}
+function voiceOnAnswered(it) { if (V.vq && V.vq.item.id === it.id) V.vq = null; }
+function voiceOnStatus() { if (V.on) paintVoice(); }
+function voiceOnSnapshot() {
+  if (!V.on) return;
+  renderVoiceAgents();
+  renderVoiceLog();
+  // 切過去時剛好有待答的問題
+  const q = items.findLast(x => x.t === 'question' && !x.answer && !x.approval);
+  if (q && status === 'waiting') { V.vq = { item: q, idx: 0, answers: {} }; setTimeout(() => V.vq && askNext(), 900); }
+  else V.vq = null;
+  paintVoice();
+}
+
+// ── 畫面 ──
+// 語音畫面打開／關上：控制欄留著，麥克風鈕亮起（再點一次離開語音）
+function showVoice(on) {
+  paintVoice();                                  // 外觀與說明一律由 paintVoice 寫，兩邊才不會各寫一半
+  if (on) renderVoiceAgents();
+}
+new ResizeObserver(() => document.documentElement.style.setProperty('--hdr-h', $('#hdr').offsetHeight + 'px')).observe($('#hdr'));
+function renderVoiceAgents() {}
+function paintVoice() {
+  const orb = $('#voiceBtn');
+  if (!orb) return;
+  // 不把服務狀態混進通話按鈕：平常固定中性，只有手指按住時才紅色。
+  // on＝語音模式（回覆會念出來），talking＝手指正按著。★不要動 innerHTML，裡面是麥克風圖示。
+  orb.classList.toggle('on', !!V.on);
+  orb.classList.toggle('talking', !!V.ptt);
+  const tip = V.ptt ? '放開送出'
+    : (V.on ? '語音模式開著（點一下切回文字模式）；按住說話' : '文字模式（點一下開語音模式）；按住說話');
+  orb.title = tip; orb.setAttribute('aria-label', tip);
+  orb.setAttribute('aria-pressed', V.on ? 'true' : 'false');
+  if (V.on && !navigator.onLine && !input.value) setComposerText('網路斷線，語音辨識不能用', true);
+}
+setInterval(() => { if (V.on && status === 'working') paintVoice(); }, 1000);
+
+async function enterVoice() {
+  if (!SR) { say('這個瀏覽器不支援語音辨識。Android 請用 Chrome，iPhone 請用 Safari。', '語音模式'); return; }
+  stopTextRead();                     // 文字模式圈選的朗讀先收掉，免得兩邊搶著念
+  V.on = true; V.vq = null; V.rest = '';
+  showVoice(true); paintVoice();
+  try { V.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); await V.ctx.resume(); } catch {}
+  try { V.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  post('api/voice/warm', {}, 3000);
+  // 工作中每 30 秒「嘟」一聲，知道它還活著
+  clearInterval(V.workTick);
+  V.workTick = setInterval(() => { if (V.on && status === 'working' && !V.speaking && !V.ptt) beep('tick'); }, 30000);
+  // 不主動念操作說明，避免每次進入語音模式都打斷使用者；按住通話鍵即可開始。
+}
+// 離開語音模式不要念「語音模式關閉」（12-02 維護者：「不要唸出語音模式關閉」）——
+// 鈕的底色已經從綠色變回中性，開車時用一聲短嗶確認就夠，不必多講一句話。
+function exitVoice(beepIt) {
+  V.on = false; V.vq = null;
+  stopListening(); stopSpeaking(); clearInterval(V.workTick);
+  try { V.wakeLock?.release(); } catch {} V.wakeLock = null;
+  showVoice(false);
+  if (beepIt) beep('done');
+}
+document.addEventListener('visibilitychange', async () => {
+  if (!V.on) return;
+  if (document.hidden) { stopListening(); paintVoice(); return; }
+  try { V.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+});
+// 對講機與文字輸入共用同一個底欄；首次按住會啟用語音回覆。setPointerCapture 讓手指滑出按鈕也算按著，直到放開。
+const orbEl = $('#voiceBtn');
+orbEl.addEventListener('pointerdown', e => { try { orbEl.setPointerCapture(e.pointerId); } catch {} pttDown(e); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) orbEl.addEventListener(ev, () => pttUp());
+orbEl.addEventListener('contextmenu', e => e.preventDefault());   // 長按不要跳出選單
+paintVoice();                                   // 開頁就把「現在是文字模式、點一下開語音」寫進說明
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('#input, #sendBtn, #attachBtn, #fileIn, .q-card input, .q-card textarea')) return;
+  muteVoiceForApp();
+}, true);
+// 電腦：語音畫面開著時，按住空白鍵當對講鍵
+document.addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && V.on && document.activeElement !== $('#input')) { e.preventDefault(); pttDown(); } });
+document.addEventListener('keyup', e => { if (e.code === 'Space' && V.on && document.activeElement !== $('#input')) { e.preventDefault(); pttUp(); } });
+
+
+// ── PWA 安裝入口（四種 mode）──
+window.renderInstall = function renderInstall() {
+  const pwa = window.__pwa; if (!pwa) return;
+  for (const box of [$('#installMenu'), $('#installLogin'), $('#installSet')]) {
+    if (!box) continue;                 // onChange 可能在那一段 DOM 還沒解析完就先叫一次（12-02）
+    box.textContent = '';
+    const m = pwa.mode();
+    if (m === 'prompt') {
+      const b = el('button', null, '📲 安裝到主畫面');
+      b.onclick = async e => { e.stopPropagation(); $('#menu').hidden = true; await pwa.install(); renderInstall(); };
+      box.append(b);
+    } else if (m === 'chrome') {
+      // 必須是真的 <a href>：intent:// 用 JS 導頁在部分 WebView 會被擋
+      const a = el('a', null, `📲 ${pwa.inAppBrowser()}裡不能安裝，用 Chrome 開啟`);
+      a.href = pwa.chromeIntentUrl();
+      box.append(a);
+    } else if (m === 'ios') {
+      box.append(el('div', 'ios', '📲 安裝到主畫面：點 Safari 下方的「分享」，再點「加入主畫面」。'));
+    }
+  }
+};
+renderInstall();
+
+// 主畫面「語音模式」捷徑（?voice=1）：先開語音畫面，點圓圈才開始（瀏覽器要使用者點一下才准出聲）
+// ── 語音快速判斷模型的設定（12-02 維護者：「決策模型的設定……在右上角的選項裡面，查看目前的設定也可以改」）──
+// 全機設定，只有管理員看得到、改得動；金鑰只送上去、不取回來（後端只回「有沒有設」）。
+// agent 執行權限（12-02 維護者：「把 agent 的執行權限也做成右上角的選項」）
+function paintPerm(st) {
+  const full = st.permission === 'full';
+  const box = $('#permSt');
+  box.textContent = full ? '全開——agent 不會問，直接動手' : '每次問我——agent 要動手前會跳出來等你同意';
+  box.className = 'st ' + (full ? 'bad' : 'ok');
+  for (const r of document.querySelectorAll('input[name=perm]')) r.checked = (r.value === st.permission);
+  const per = (st.perAgent || []).map(a => `${a.name}＝${a.permission === 'full' ? '全開' : '每次問'}`).join('、');
+  $('#permWarn').textContent =
+    (full ? '⚠ 全開等於把「在這台機器上執行任意指令」交給這個網頁，只有你完全信任登入名單時才這樣設。' : '')
+    + '改了要等 agent 下次啟動才生效（選單的「重新啟動程序」可以立刻套用）。'
+    + (per ? `　各自指定：${per}` : '');
+}
+let judgeEnabled = false;
+async function paintJudge(st) {
+  const box = $('#judgeSt');
+  if (!st) { box.textContent = '讀不到設定'; box.className = 'st bad'; return; }
+  judgeEnabled = !!st.enabled;
+  $('#judgeToggle').textContent = st.enabled ? '停用' : '啟用';
+  const why = !st.hasKey ? '沒有金鑰' : !st.enabled ? '被停用' : '';
+  box.textContent = st.on ? `啟用中（${st.model}）` : `未啟用——${why}，目前全部用規則判斷`;
+  box.className = 'st ' + (st.on ? 'ok' : '');
+  $('#judgeModel').value = st.model || '';
+  $('#judgeUrl').value = st.url || '';
+  $('#judgeKey').value = '';
+  // 金鑰顯示遮過的樣子（頭 4 尾 4），才看得出來「有設、而且是哪一把」
+  $('#judgeKey').placeholder = st.hasKey ? `${st.keyHint}（留空＝不變，輸入 - ＝清掉）` : '尚未設定，貼上金鑰';
+}
+async function settingsApi(patch) {
+  try { return await api('api/admin/settings', patch); }
+  catch (e) { $('#judgeSt').textContent = '失敗：' + e.message; $('#judgeSt').className = 'st bad'; return null; }
+}
+function paintSettings(st) {
+  if (!st) return;
+  hostPerm = st.permission; judgeInfo = st.judge;
+  paintPerm(st); paintJudge(st.judge); paintMenuAgent();
+}
+const judgeApi = async (patch) => (await settingsApi(patch ? { judge: patch } : undefined))?.judge ?? null;
+async function openJudge() {
+  $('#menu').hidden = true;
+  $('#judgeDlg').showModal();
+  paintSettings(await settingsApi());
+}
+for (const r of document.querySelectorAll('input[name=perm]'))
+  r.onchange = async () => { if (r.checked) paintSettings(await settingsApi({ permission: r.value })); };
+$('#judgeSave').onclick = async () => {
+  const st = await judgeApi({ model: $('#judgeModel').value, url: $('#judgeUrl').value, key: $('#judgeKey').value });
+  if (st) paintJudge(st);
+};
+// 一顆按鈕切換（12-02 維護者：「改成同一個按鈕就好了」）：字就是「按下去會變成什麼」
+$('#judgeToggle').onclick = async () => {
+  const st = await judgeApi({ enabled: !judgeEnabled });
+  if (st) paintJudge(st);
+};
+
+// ── 從別的 App 分享進來的東西（Web Share Target，12-02 維護者）──
+// service worker 把分享內容寄放在 agent-web-share 快取裡（見 sw.js stashShare），這裡取走：
+// 文字放進輸入框、檔案放進附件列，**不自動送出**——讓他先挑 agent、補一句話再按送出。
+// 沒登入時 sw 照樣存得下，登入後這個函式才跑，所以東西不會掉。
+async function consumeShare() {
+  if ($('#hdr').hidden || !window.caches) return;      // 還沒登入：等登入後再取
+  let c;
+  try { c = await caches.open('agent-web-share'); } catch { return; }
+  const key = (n) => new URL('./' + n, location.href).href;
+  const head = await c.match(key('share-payload'));
+  if (!head) return;
+  let p = {};
+  try { p = await head.json(); } catch {}
+  await c.delete(key('share-payload'));
+  // Android 的分享多半把網址塞在 text 裡、url 是空的，title 又常常和 text 重複：去掉重複、空的
+  const parts = [p.title, p.text, p.url].map(x => String(x || '').trim()).filter(Boolean);
+  const lines = parts.filter((v, i) => parts.findIndex(w => w === v || w.includes(v)) === i);
+  const files = [];
+  for (let i = 0; i < (p.files || 0); i++) {
+    const r = await c.match(key('share-file-' + i));
+    if (!r) continue;
+    await c.delete(key('share-file-' + i));
+    const blob = await r.blob();
+    let name = '分享檔案' + (i + 1);
+    try { name = decodeURIComponent(r.headers.get('X-Share-Name') || name); } catch {}
+    files.push(new File([blob], name, { type: blob.type || 'application/octet-stream' }));
+  }
+  if (!lines.length && !files.length) return;
+  if (lines.length) {
+    const now = input.value.trim();
+    setComposerText((now ? now + '\n' : '') + lines.join('\n'));
+  }
+  if (files.length) await addImages(files);
+  if (new URLSearchParams(location.search).has('share')) history.replaceState(null, '', location.pathname + location.hash);
+  input.focus();
+  try { input.setSelectionRange(input.value.length, input.value.length); } catch {}
+  input.scrollIntoView({ block: 'nearest' });
+}
+
+function voiceShortcut() {
+  if (!new URLSearchParams(location.search).has('voice') || V.on || $('#hdr').hidden) return;   // 還沒登入就等登入後再開
+  history.replaceState(null, '', location.pathname + location.hash);
+  enterVoice();
+}
+
+// ── 新版偵測：伺服器版本跟這個畫面載入時不同，就在控制欄顯示「更新版本」──
+// 版本＝後端程式（啟動當下）＋前端檔（磁碟現況）的雜湊，伺服器把載入當下的值嵌在這裡
+const APP_VERSION = '{{APP_VERSION}}';
+let updChecking = false, updLast = 0;
+async function checkUpdate(force) {
+  if (updChecking || !$('#updBtn').hidden || (!force && Date.now() - updLast < 30000)) return;
+  updChecking = true; updLast = Date.now();
+  try {
+    const r = await fetch('api/version', { cache: 'no-store', headers: { 'X-Agent-Web': '1' } });
+    if (!r.ok) return;
+    const v = await r.json();
+    $('#verInfo').textContent = `版本 ${v.rev || '?'} · ${APP_VERSION}` + (v.version !== APP_VERSION ? `（伺服器已是 ${v.version}）` : '');
+    if (v.version && v.version !== APP_VERSION) {
+      $('#updBtn').hidden = false;
+      navigator.serviceWorker?.getRegistration().then(reg => reg?.update()).catch(() => {});   // 順便讓新 sw.js 先裝好
+    }
+  } catch { /* 離線就下次再查 */ } finally { updChecking = false; }
+}
+// 草稿已即時存在 sessionStorage，重新載入會帶回來；agent 在伺服器上跑，重新載入不影響它
+async function reloadApp() {
+  const b = $('#updBtn'); b.disabled = true; b.textContent = '更新中…';
+  // 先讓新 sw.js 裝好（最多等 3 秒，網路卡住也要照樣重新載入）
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (reg) await Promise.race([reg.update(), new Promise(r => setTimeout(r, 3000))]);
+  } catch {}
+  location.reload();
+}
+$('#updBtn').onclick = reloadApp;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });   // 手機 PWA 切回前景最常見
+window.addEventListener('focus', () => checkUpdate());
+// ── 文字模式：圈選訊息 → 浮出「朗讀」鈕，用語音模式那套摘要朗讀（維護者 2026-11-20）──
+const selSpeakBtn = $('#selSpeak');
+let selTxt = '', selTimer = null;
+function selectionInLog() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+  const txt = sel.toString().trim();
+  if (txt.length < 2) return null;
+  const r = sel.getRangeAt(0);
+  const host = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement;
+  if (!host || !host.closest('#log')) return null;          // 只有對話區的字算（輸入框、選單不算）
+  const rects = [...r.getClientRects()];
+  return { txt, rect: rects[rects.length - 1] || r.getBoundingClientRect() };
+}
+function paintSelSpeak() {
+  if (V.textSpeaking) { paintTextRead(); return; }           // 念的時候按鈕是停止鈕，位置不要再動
+  if (V.on || !('speechSynthesis' in window)) { selSpeakBtn.hidden = true; return; }
+  const s = selectionInLog();
+  if (!s) { selSpeakBtn.hidden = true; selTxt = ''; return; }
+  selTxt = s.txt;
+  selSpeakBtn.className = '';
+  selSpeakBtn.textContent = '🔊 朗讀選取的 ' + (s.txt.length > 999 ? '999+' : s.txt.length) + ' 字';
+  selSpeakBtn.hidden = false;
+  placeSelSpeak();
+}
+// 位置固定在輸入區上方、靠左：貼著選取範圍會被手機原生的「複製／分享」浮動選單蓋住
+// （維護者 2026-11-20 回報「選取訊息之後沒看到朗讀的按鈕」），固定位置找得到也不會打架。
+function placeSelSpeak() {
+  const ftr = $('#ftr');
+  const h = ftr && !ftr.hidden ? ftr.getBoundingClientRect().height : 0;
+  selSpeakBtn.style.top = '';
+  selSpeakBtn.style.right = '';
+  selSpeakBtn.style.left = '12px';
+  selSpeakBtn.style.bottom = (h + 10) + 'px';
+}
+const PICK_ICON = {
+  speak: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>`,
+  wait: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>`,
+};
+// 朗讀鈕是圖示鈕（12-02 維護者）：狀態用換圖示表示，不能用 textContent，那會把 SVG 洗掉
+function setPickSpeak(kind, tip) {
+  const b = $('#pickSpeak');
+  b.innerHTML = PICK_ICON[kind];
+  b.classList.toggle('busy', kind !== 'speak');
+  b.title = tip; b.setAttribute('aria-label', tip);
+}
+function paintTextRead() {
+  if (!V.textSpeaking) return;
+  const label = V.preparing ? '⏳ 整理重點…（點一下取消）' : '⏹ 停止朗讀';
+  if (V.readFrom === 'pick') {           // 從「圈選訊息」來的：停止鈕就是 pickbar 上那顆
+    setPickSpeak(V.preparing ? 'wait' : 'stop', V.preparing ? '整理重點中…（點一下取消）' : '停止朗讀');
+    selSpeakBtn.hidden = true;
+    return;
+  }
+  selSpeakBtn.hidden = false;
+  selSpeakBtn.className = 'stop';
+  selSpeakBtn.textContent = label;
+  placeSelSpeak();
+}
+// 還在念嗎：自己的旗標可能被守門計時器提早清掉，所以也問瀏覽器（speaking／pending）
+function stillTalking() {
+  if (V.preparing || V.speaking || V.rest) return true;
+  try { return !!(speechSynthesis.speaking || speechSynthesis.pending); } catch { return false; }
+}
+function stopTextRead() {
+  if (!V.textRead && !V.textSpeaking) return;
+  V.readSeq++; V.preparing = false; V.textRead = false; V.textSpeaking = false; V.rest = ''; V.readFrom = '';
+  stopSpeaking();
+  setPickSpeak('speak', '朗讀');
+  selSpeakBtn.className = ''; selSpeakBtn.hidden = true;
+}
+async function startTextRead(text, from = 'sel') {
+  V.readSeq++; stopSpeaking();
+  V.textRead = true; V.textSpeaking = true; V.readFrom = from;
+  paintTextRead();
+  const tick = setInterval(paintTextRead, 400);   // 「整理重點…」變「停止朗讀」
+  try { await readSummary(text, '', 'text'); } catch {}
+  clearInterval(tick);
+  // 等它真的念完（分段時 V.rest 還有東西就會自己接下去）
+  await new Promise(done => {
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      if (!V.textRead) { clearInterval(iv); done(); return; }                 // 中途被停掉
+      // 有些瀏覽器的 pending 不會歸零：最多等 10 分鐘，免得停止鈕賴在畫面上
+      if (!stillTalking() || Date.now() - t0 > 600000) { clearInterval(iv); done(); }
+    }, 300);
+  });
+  stopTextRead();
+}
+document.addEventListener('selectionchange', () => { clearTimeout(selTimer); selTimer = setTimeout(paintSelSpeak, 180); });
+document.addEventListener('scroll', () => { if (!selSpeakBtn.hidden) paintSelSpeak(); }, true);
+window.addEventListener('resize', () => { if (!selSpeakBtn.hidden) paintSelSpeak(); });
+// pointerdown 直接動作並 preventDefault：不然按下去會先清掉選取，就沒字可念了
+selSpeakBtn.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (V.textSpeaking) { stopTextRead(); return; }
+  const t = selTxt;
+  if (!t) { selSpeakBtn.hidden = true; return; }
+  startTextRead(t);
+});
+
+// ── 斷網顯示（維護者 2026-11-20：斷網的時候要有顯示）──
+// 語音辨識一定要連網，斷線時從標頭、圓圈到提示字三個地方都要講出來
+function paintNet() {
+  const c = $('#conn');
+  if (!navigator.onLine) { c.textContent = '⚠ 網路斷線'; c.classList.add('off'); }
+  else if (c.classList.contains('off')) { c.classList.remove('off'); c.textContent = ''; }
+  if (V.on) paintVoice();
+}
+window.addEventListener('offline', () => {
+  paintNet();
+  if (V.on) { beep('err'); showHeardErr('網路斷線：語音辨識要連網，等訊號回來或改用打字'); paintVoice(); }
+});
+window.addEventListener('online', () => {
+  paintNet();
+  if (V.on && V.errShown) { clearHeardErr(); setComposerText('網路回來了，可以按住說話'); paintVoice(); }
+  checkUpdate(true);
+});
+paintNet();
+setInterval(() => { if (!document.hidden) checkUpdate(true); }, 10 * 60 * 1000);
+
+boot().then(voiceShortcut).then(consumeShare).then(() => checkUpdate(true));
+</script>
+</body>
+</html>

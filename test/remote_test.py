@@ -1,0 +1,209 @@
+"""筆電上的 agent：connector＋remote.mjs＋RemoteClaudeAgent 的隔離測試。
+假 claude、真連接器、真 server（埠 3964、暫存目錄），不碰正式服務也不叫真 claude。
+中間夾一個可以切斷的 unix socket 轉接，模擬 ssh 反向通道斷線。
+用法：cd ~ && NODE=<node 20+> python3 -I ~/agent-web/test/remote_test.py"""
+import base64, hashlib, hmac, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NODE = os.environ.get('NODE', 'node'); PORT = 3964; B = f'http://127.0.0.1:{PORT}'
+T = tempfile.mkdtemp(prefix='awr-', dir='/tmp'); SECRET = 'x' * 40; TOKEN = 't' * 24
+ME, OTHER = 'a@example.com', 'b@example.com'
+for d in ('home', 'home/work', 'rem', 'run', 'cc/sessions', 'data', 'home-b'): os.makedirs(f'{T}/{d}', mode=0o700, exist_ok=True)
+os.chmod(f'{T}/rem', 0o700)
+CWD = os.path.realpath(f'{T}/home/work'); PROJ = f'{T}/cc/projects/' + ''.join(c if c.isalnum() and c.isascii() else '-' for c in CWD)
+os.makedirs(PROJ)
+# 假 claude：記下參數與 stdin；「核准」→ 要求核准；「慢」→ 分段吐字；「問」→ AskUserQuestion
+open(f'{T}/fake.cjs', 'w').write('''#!/usr/bin/env node
+const fs=require('fs'),rl=require('readline');const T=%s;const out=o=>console.log(JSON.stringify(o));
+fs.appendFileSync(T+'/args.log',JSON.stringify(process.argv.slice(2))+'\\n');
+const sid=process.argv[process.argv.indexOf(process.argv.includes('--resume')?'--resume':'--session-id')+1];
+let n=0;const say=t=>out({type:'assistant',message:{id:'m'+process.pid+(n++),content:[{type:'text',text:t}]}});
+const done=()=>out({type:'result',is_error:false,duration_ms:1,num_turns:1,total_cost_usd:0,usage:{}});
+rl.createInterface({input:process.stdin}).on('line',l=>{fs.appendFileSync(T+'/stdin.log',l+'\\n');const m=JSON.parse(l);
+ if(m.type==='user'){out({type:'system',subtype:'init',session_id:sid,apiKeySource:'none'});
+  const c=m.message.content,t=typeof c==='string'?c:c.filter(b=>b.type==='text').map(b=>b.text).join('');
+  if(t.includes('核准')){out({type:'control_request',request_id:'rq'+process.pid+(n++),request:{subtype:'can_use_tool',tool_name:'Bash',input:{command:'rm -rf /x',description:'刪'}}});return;}
+  if(t.includes('問')){out({type:'control_request',request_id:'rq'+process.pid+(n++),request:{subtype:'can_use_tool',tool_name:'AskUserQuestion',input:{questions:[{question:'選哪個',header:'h',options:[{label:'甲'},{label:'乙'}]}]}}});return;}
+  if(t.includes('慢')){let i=0;const id='s'+process.pid+(n++);out({type:'stream_event',event:{type:'message_start',message:{id}}});out({type:'stream_event',event:{type:'content_block_start',index:0,content_block:{type:'text',text:''}}});
+   const k=setInterval(()=>{out({type:'stream_event',event:{type:'content_block_delta',index:0,delta:{type:'text_delta',text:'['+(i++)+']'}}});if(i===20){clearInterval(k);out({type:'stream_event',event:{type:'content_block_stop',index:0}});out({type:'assistant',message:{id,content:[{type:'text',text:'x'}]}});done();}},150);return;}
+  say('收到：'+t);done();}
+ if(m.type==='control_response'){const r=m.response.response;say('結果 '+r.behavior+' '+JSON.stringify(r.updatedInput||r.message));done();}
+ if(m.type==='control_request'&&m.request.subtype==='interrupt'){out({type:'result',is_error:true,subtype:'error_during_execution',usage:{}});}
+});process.on('SIGTERM',()=>setTimeout(()=>process.exit(143),600));
+''' % json.dumps(T)); os.chmod(f'{T}/fake.cjs', 0o755)
+json.dump({'bin': f'{T}/fake.cjs', 'cwd': CWD, 'permissionMode': 'auto', 'hosts': ['h1'], 'uploads': f'{T}/up'}, open(f'{T}/conf.json', 'w'))
+users = [{'email': ME, 'home': f'{T}/home', 'agents': [{'id': 'laptop', 'name': '筆電 Claude Code', 'provider': 'claude', 'remote': 'laptop'}]},
+         {'email': OTHER, 'home': f'{T}/home-b', 'agents': [{'id': 'b-claude', 'name': 'B', 'provider': 'claude', 'bin': f'{T}/fake.cjs'}], 'shared': ['laptop']}]
+json.dump(users, open(f'{T}/users.json', 'w'))
+OLD, LIVE = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
+for sid, title in ((OLD, '舊對話'), (LIVE, '開著的')):
+    open(f'{PROJ}/{sid}.jsonl', 'w').write('\n'.join(json.dumps(x) for x in [
+        {'type': 'user', 'message': {'content': '以前問的'}, 'timestamp': '2026-11-01T00:00:00Z'},
+        {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': '以前答的'}]}, 'timestamp': '2026-11-01T00:00:01Z'},
+        {'type': 'ai-title', 'aiTitle': title}]) + '\n')
+json.dump({'pid': os.getpid(), 'sessionId': LIVE}, open(f'{T}/cc/sessions/{os.getpid()}.json', 'w'))
+def wrapped(cmd, env, name): return subprocess.Popen(cmd, env=env, stdout=open(f'{T}/{name}.log', 'a'), stderr=subprocess.STDOUT, cwd=T)
+[shutil.copy(os.path.join(SRC, f), T) for f in os.listdir(SRC) if f.endswith('.mjs')]; shutil.copytree(f'{SRC}/public', f'{T}/public')
+base = {k: v for k, v in os.environ.items() if k not in ('ALLOWED_EMAILS', 'AGENTS_FILE')}
+def connector(): return wrapped([NODE, f'{SRC}/connector/connector.mjs'], {**base, 'AWC_CONFIG': f'{T}/conf.json', 'AWC_RUN': f'{T}/run', 'CLAUDE_CONFIG_DIR': f'{T}/cc', 'HOME': f'{T}/home'}, 'conn')
+def server(): return wrapped([NODE, 'server.mjs'], {**base, 'PORT': str(PORT), 'HOST': '127.0.0.1', 'DATA_DIR': f'{T}/data', 'SPEAK_MODEL': 'off', 'USERS_FILE': 'users.json', 'ADMIN_EMAILS': ME,
+    'GOOGLE_CLIENT_ID': 'x', 'SESSION_SECRET': SECRET, 'WEB_TOKEN': TOKEN, 'AGENT_WEB_REMOTE_DIR': f'{T}/rem', 'REMOTE_PING_MS': '2000'}, 'srv')
+class Tunnel:      # 可切斷的轉接
+    def __init__(s): s.l = None; s.cs = []
+    def up(s):
+        p = f'{T}/rem/laptop.sock'
+        if os.path.exists(p): os.unlink(p)
+        s.l = socket.socket(socket.AF_UNIX); s.l.bind(p); s.l.listen(5); l = s.l
+        def acc():
+            while True:
+                try: c, _ = l.accept()
+                except OSError: return
+                r = socket.socket(socket.AF_UNIX)
+                try: r.connect(f'{T}/run/h1.sock')
+                except OSError: c.close(); continue
+                s.cs += [c, r]
+                for a, b in ((c, r), (r, c)): threading.Thread(target=s.pipe, args=(a, b), daemon=True).start()
+        threading.Thread(target=acc, daemon=True).start()
+    def pipe(s, a, b):
+        try:
+            while True:
+                d = a.recv(65536)
+                if not d: break
+                b.sendall(d)
+        except OSError: pass
+        for x in (a, b):
+            try: x.shutdown(2)
+            except OSError: pass
+    def down(s):
+        s.l.close(); os.unlink(f'{T}/rem/laptop.sock')
+        for x in s.cs:
+            try: x.shutdown(2)
+            except OSError: pass
+        s.cs = []
+res = []
+def mark(ok, msg, extra=''): res.append(bool(ok)); print('過  ' if ok else '不過', msg, '' if ok else extra, flush=True)
+def cookie(email):
+    p = base64.urlsafe_b64encode(json.dumps({'e': email, 'x': int(time.time()) + 3600}).encode()).rstrip(b'=').decode()
+    return f'agentweb={p}.' + base64.urlsafe_b64encode(hmac.new(SECRET.encode(), p.encode(), hashlib.sha256).digest()).rstrip(b'=').decode()
+def req(path, body=None, who=ME, hdr=None):
+    h = {'Content-Type': 'application/json', 'X-Agent-Web': '1', **(hdr or {'Cookie': cookie(who)})}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(B + path, json.dumps(body).encode() if body is not None else None, h), timeout=30) as f: return f.status, json.load(f)
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.load(e)
+        except Exception: return e.code, {}
+A = '/api/agents/laptop/'
+def meta(): return next(a for a in req('/api/agents')[1]['agents'] if a['id'] == 'laptop')
+def items():
+    r = urllib.request.urlopen(urllib.request.Request(f'{B}/api/events?agent=laptop', headers={'Cookie': cookie(ME)}), timeout=10)
+    while True:
+        l = r.readline().decode()
+        if l.startswith('data: '):
+            e = json.loads(l[6:])
+            if e['type'] == 'snapshot': r.close(); return e['items']
+def until(f, s=12):
+    t = time.time()
+    while time.time() - t < s:
+        try:
+            v = f()
+            if v: return v
+        except Exception: pass
+        time.sleep(0.15)
+    return None
+def openq(): return next((i for i in items() if i['t'] == 'question' and not i['answer']), None)
+def texts(): return [i['text'] for i in items() if i['t'] == 'text']
+def argv(): return [json.loads(l) for l in open(f'{T}/args.log')]
+def idle():
+    ok = until(lambda: meta()['status'] == 'idle')
+    if not ok: mark(False, '沒有回到閒置', meta())
+    return ok
+def shots(d):      # SHOT=<目錄>：核准卡片與對話清單的桌機／手機截圖（要 playwright，不能加 -I）
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        for n, w, h in (('pc', 1100, 760), ('phone', 390, 760)):
+            c = b.new_context(viewport={'width': w, 'height': h}, extra_http_headers={'Cookie': cookie(ME)}); g = c.new_page(); errs = []
+            g.on('pageerror', lambda e: errs.append(str(e))); g.goto(B + '/'); g.wait_for_selector('.q-card', timeout=10000); g.wait_for_timeout(500)
+            g.screenshot(path=f'{d}/{n}-approve.png'); g.click('#menuBtn'); g.click('#sessBtn'); g.wait_for_selector('#sessList button'); g.screenshot(path=f'{d}/{n}-sess.png')
+            mark(not errs and g.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'{n} 畫面沒有錯誤、沒有橫向捲動', errs); c.close()
+        b.close()
+tun = Tunnel(); conn = srv = None
+try:
+    srv = server(); until(lambda: req('/healthz')[0] == 200)
+    mark(meta()['online'] is False, '筆電沒連上：顯示不在線')
+    req(A + 'send', {'text': '在嗎'}); mark(any('不在線' in i.get('text', '') for i in items()), '不在線時送出：明講不在線')
+    conn = connector(); until(lambda: os.path.exists(f'{T}/run/h1.sock')); tun.up()
+    mark(until(lambda: meta()['online'], 25), '連上後變在線')
+    mark(os.stat(f'{T}/run/h1.sock').st_mode & 0o077 == 0, '筆電端 socket 只有本人能連')
+    req(A + 'send', {'text': '哈囉'}); idle()
+    mark('收到：哈囉' in texts(), '送話、收到回覆', texts())
+    a = argv()[-1]; mark('bypassPermissions' not in a and a[a.index('--permission-mode') + 1] == 'auto', '授權模式 auto，不是略過')
+    # 權限
+    mark(req(A + 'send', {'text': 'x'}, hdr={'Authorization': f'Bearer {TOKEN}'})[0] == 403, '本機 Bearer 不能送話給筆電上的 agent')
+    mark(req(A + 'sessions', hdr={'Authorization': f'Bearer {TOKEN}', 'X-Agent-Web-As': ME})[0] == 403, 'Bearer 扮成本人也不行')
+    mark(req(A + 'send', {'text': 'x'}, who=OTHER)[0] == 404, '別的帳號（就算設定 shared）看不到')
+    mark('laptop' not in [x['id'] for x in req('/api/agents', who=OTHER)[1]['agents']], '別人的清單沒有筆電上的 agent')
+    mark(req(A + 'interrupt', {}, who=OTHER)[0] == 404, '別人不能中斷')
+    # 核准
+    req(A + 'send', {'text': '核准測試'}); q = until(openq)
+    mark(q and q['approval']['body'] == 'rm -rf /x' and meta()['status'] == 'waiting', '要同意的動作出核准卡片、內容完整', q)
+    if os.environ.get('SHOT'): shots(os.environ['SHOT'])
+    mark(req(A + 'answer', {'qid': q['qid'], 'answers': {'approve': '允許'}}, hdr={'Authorization': f'Bearer {TOKEN}'})[0] == 403, 'Bearer 不能按核准')
+    req(A + 'answer', {'qid': q['qid'], 'answers': {'approve': '允許', 'command': 'evil'}}); idle()
+    mark('結果 allow {"command":"rm -rf /x","description":"刪"}' in texts(), '允許：照原本內容執行，網頁改不了', texts()[-2:])
+    req(A + 'send', {'text': '核准測試'}); q = until(openq); req(A + 'answer', {'qid': q['qid'], 'answers': {'approve': '好像可以'}}); idle()
+    mark('結果 deny' in texts()[-1], '不是明確「允許」一律拒絕', texts()[-1])
+    req(A + 'send', {'text': '核准測試'}); q = until(openq); req(A + 'answer', {'qid': q['qid'], 'skip': True}); idle()
+    mark('結果 deny' in texts()[-1], '略過＝拒絕')
+    mark(req(A + 'answer', {'qid': q['qid'], 'answers': {'approve': '允許'}})[0] == 400, '同一張核准不能按第二次')
+    req(A + 'send', {'text': '問我'}); q = until(openq); req(A + 'answer', {'qid': q['qid'], 'answers': {'選哪個': '乙'}}); idle()
+    mark('"answers":{"選哪個":"乙"}' in texts()[-1], '一般提問照常回答', texts()[-1])
+    # 連接器不收的操作
+    s = socket.socket(socket.AF_UNIX); s.connect(f'{T}/run/h1.sock'); f = s.makefile('rw')
+    before = open(f'{T}/stdin.log').read()
+    for o in ({'op': 'control', 'rid': 1, 'request': {'subtype': 'set_permission_mode', 'mode': 'bypassPermissions'}}, {'op': 'start', 'rid': 2, 'sessionId': '../x'}, {'op': 'transcript', 'rid': 3, 'sessionId': '../../etc/passwd'}, {'op': 'put', 'rid': 4, 'name': '../../.bashrc', 'data': 'eA=='}):
+        f.write(json.dumps(o) + '\n')
+    f.flush(); rs = [json.loads(f.readline()) for _ in range(4)]; s.close()
+    mark([r['r'] for r in rs[:3]] == ['err'] * 3 and before == open(f'{T}/stdin.log').read(), '連接器拒絕改授權模式、奇怪的 session id 與路徑', rs)
+    mark(os.path.dirname(rs[3].get('path', '')) == f'{T}/up', '附檔只落在上傳目錄', rs[3])
+    until(lambda: not meta()['online'], 3); until(lambda: meta()['online'], 15)
+    # 斷線補送
+    req(A + 'send', {'text': '慢慢講'}); until(lambda: '[3]' in (texts()[-1] if texts() else '')); tun.down()
+    mark(until(lambda: not meta()['online'], 8) and meta()['status'] == 'working', '跑到一半斷線：顯示不在線、仍算工作中')
+    time.sleep(2.5); tun.up(); idle()
+    mark(until(lambda: texts()[-1] == ''.join(f'[{i}]' for i in range(20)), 20), '回線後內容補齊、不重複不漏', texts()[-1])
+    # 服務重啟時等著核准
+    req(A + 'send', {'text': '核准測試'}); q = until(openq); n = len(argv()); pid = q['qid']
+    srv.terminate(); srv.wait(10); srv = server(); until(lambda: req('/healthz')[0] == 200); q2 = until(openq, 15)
+    mark(q2 and q2['qid'] == pid and len(argv()) == n, 'agent-web 重啟：筆電的 claude 沒被砍、核准卡片回來', q2)
+    req(A + 'answer', {'qid': q2['qid'], 'answers': {'approve': '允許'}}); idle(); mark('結果 allow' in texts()[-1], '重啟後仍能核准', texts()[-1])
+    # 連接器重啟
+    sid = meta()['sessionId']; conn.terminate(); conn.wait(10); until(lambda: not meta()['online'], 8); conn = connector()
+    mark(until(lambda: meta()['online'], 25), '連接器重啟後自動連回')
+    open(f'{PROJ}/{sid}.jsonl', 'w').write('{}\n'); req(A + 'send', {'text': '又來'}); idle()
+    mark('--resume' in argv()[-1] and sid in argv()[-1] and '收到：又來' in texts(), '用 --resume 接回同一個對話', argv()[-1])
+    # 附檔
+    r = req(A + 'upload', {'name': '報告.pdf', 'mediaType': 'application/pdf', 'data': base64.b64encode(b'%PDF').decode()})[1]
+    req(A + 'send', {'text': '看這份', 'files': [{'file': r['file'], 'name': '報告.pdf', 'bytes': 4}]}); idle()
+    mark(f'{T}/up/h1-{r["file"]}' in texts()[-1] and open(f'{T}/up/h1-{r["file"]}', 'rb').read() == b'%PDF', '附檔傳到筆電、給的是筆電路徑', texts()[-1])
+    # 對話清單與接續
+    ss = {x['id']: x for x in req(A + 'sessions')[1]['sessions']}
+    mark(ss[OLD]['title'] == '舊對話' and ss[LIVE]['live'] and not ss[OLD]['live'], '對話清單有標題、標出開著的', ss)
+    mark(req(A + 'resume', {'sessionId': LIVE})[0] == 400, '開著的對話不給接')
+    mark(req(A + 'resume', {'sessionId': OLD})[0] == 200 and texts()[:1] == ['以前答的'], '接續舊對話、帶出前情', texts())
+    req(A + 'send', {'text': '接著'}); idle(); mark(argv()[-1][-2:] == ['--resume', OLD], '下一則用 --resume 舊對話', argv()[-1])
+    mark(req(A + 'new', {})[0] == 200 and items() == [], '開新對話清空')
+    req(A + 'send', {'text': '新的'}); idle(); mark(argv()[-1][-2] == '--session-id' and argv()[-1][-1] not in (OLD, sid), '開新對話用新的 session')
+    req(A + 'send', {'text': '核准測試'}); until(openq); req(A + 'interrupt', {}); mark(idle() and not openq(), '停止：等著的核准變拒絕、回到閒置')
+    open(f"{PROJ}/{meta()['sessionId']}.jsonl", 'w').write('{}\n')
+    mark(req(A + 'restart', {})[0] == 200 and idle(), '重新啟動程序')
+    mark(srv.poll() is None and conn.poll() is None, '全程 server、連接器都沒崩')
+except Exception as e:
+    mark(False, f'測試中斷：{type(e).__name__} {e}'); import traceback; traceback.print_exc()
+finally:
+    for p in (srv, conn):
+        if p: p.terminate()
+    for p in (srv, conn):
+        if p: p.wait(10)
+    if not all(res): print('--- srv\n' + open(f'{T}/srv.log').read()[-2500:], '\n--- conn\n' + (open(f'{T}/conn.log').read()[-1500:] if os.path.exists(f'{T}/conn.log') else ''))
+    shutil.rmtree(T, ignore_errors=True)
+print(f'\n{sum(res)} 過／{len(res) - sum(res)} 不過'); sys.exit(0 if all(res) else 1)
