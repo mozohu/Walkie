@@ -366,12 +366,48 @@ class Agent {
     for (const it of this.items) if (it.done === false) this.patchItem(it.id, { done: true });
   }
 
+  // ── 核准卡片：執行權限不是 full 時，CLI 要動手前來問（Claude 的 can_use_tool、Codex 的 requestApproval）──
+  // 12-02 公開前查出：以前兩邊都直接放行，「每次問我」等於沒問。respond(allow) 由各 provider 決定怎麼回給 CLI；
+  // 只有明確按「允許」才放行，略過、中斷、這一輪結束、程序結束一律當拒絕。
+  askApproval(qid, tool, reason, body, respond) {
+    this.approvals ||= new Map();
+    const item = this.addItem({ t: 'question', qid: String(qid), answer: null, approval: { tool, reason: String(reason || ''), body: String(body || '') },
+      questions: [{ id: 'approve', header: '核准', question: `${this.cfg.name}要執行 ${tool}`, options: [{ label: '允許', description: '' }, { label: '拒絕', description: '' }], multiSelect: false, allowOther: false }] });
+    this.approvals.set(String(qid), { itemId: item.id, tool, respond });
+    this.setStatus('waiting', '等你核准');
+    // 沒有人開著畫面就推到手機
+    if (!this.clients.size && this.cfg.owner) push.notify({ to: [this.cfg.owner], title: `${this.cfg.name}：有動作等你核准`, body: tool, tag: `approve-${this.id}`, source: this.id })
+      .then(({ note }) => broadcastNote(note)).catch(e => log(this.id, '推播失敗', e.message));
+  }
+  // 回答核准卡片；qid 不是核准卡片就回 false，呼叫端照原本的提問流程走
+  answerApproval(qid, answers, skip) {
+    const p = this.approvals?.get(String(qid));
+    if (!p) return false;
+    this.approvals.delete(String(qid));
+    const ok = !skip && answers?.approve === '允許';
+    try { p.respond(ok); } catch (e) { log(this.id, '回覆核准失敗', e.message); }
+    const it = this.findItem(p.itemId);
+    this.patchItem(p.itemId, { answer: { approve: ok ? '允許' : '拒絕' }, ...(it?.approval ? { approval: { ...it.approval, body: truncate(it.approval.body, 3000) } } : {}) });
+    usage.add({ k: 'approve', agent: this.id, email: this.lastSender, tool: p.tool, ok });
+    if (this.inTurn) this.setStatus(this.approvals.size || this.pendingQ ? 'waiting' : 'working', this.approvals.size ? '等你核准' : this.pendingQ ? '等你回答問題' : '');
+    return true;
+  }
+  // 還沒回答的核准一律拒絕並標上原因（CLI 那邊已經不等了，或我們要中斷）
+  expireApprovals(note) {
+    for (const p of (this.approvals || new Map()).values()) {
+      try { p.respond(false); } catch {}
+      this.patchItem(p.itemId, { answer: { skipped: true, note } });
+    }
+    this.approvals?.clear();
+  }
+
   processExited(code, signal, stderrTail) {
     const wasTurn = this.inTurn;
     this.proc = null;
     this.inTurn = false;
     this.closeOpenItems();
     for (const it of this.items) if (it.t === 'question' && !it.answer) this.patchItem(it.id, { answer: { skipped: true, note: '程序已結束' } });
+    this.approvals?.clear();
     const msg = `程序結束（code=${code}${signal ? ` signal=${signal}` : ''}）${stderrTail ? `\n${stderrTail}` : ''}`;
     log(this.id, msg);
     this.crashes = [...this.crashes.filter(t => now() - t < 60000), now()];
@@ -492,6 +528,7 @@ class ClaudeAgent extends Agent {
       case 'assistant': return this.onAssistant(ev.message);
       case 'user': return this.onUserEcho(ev.message);
       case 'result': {
+        this.expireApprovals('這一輪已結束');
         // 我們送了 interrupt 之後的 result（通常是 error_during_execution）算「已中斷」，不算失敗
         const interrupted = this.interrupting && this.inTurn;
         this.interrupting = false;
@@ -593,14 +630,21 @@ class ClaudeAgent extends Agent {
       return;
     }
     if (req.subtype === 'can_use_tool') {
-      // 略過授權模式下理論上不會來；保險起見一律放行
-      return this.write({ type: 'control_response', response: { subtype: 'success', request_id: ev.request_id,
-        response: { behavior: 'allow', updatedInput: req.input || {} } } });
+      const input = req.input || {};
+      const reply = ok => this.write({ type: 'control_response', response: { subtype: 'success', request_id: ev.request_id,
+        response: ok ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '使用者拒絕了這個動作。' } } });
+      if (permOf(this.cfg) === 'full') return reply(true);      // 全開：照舊直接放行（bypassPermissions 下本來就不會來）
+      // 要執行的內容整份列出來，不截短——看不到全部就不該按允許
+      const body = req.tool_name === 'Bash' && typeof input.command === 'string'
+        ? input.command + (Object.keys(input).some(k => !['command', 'description'].includes(k)) ? '\n' + JSON.stringify(input, null, 2) : '')
+        : JSON.stringify(input, null, 2);
+      return this.askApproval(ev.request_id, req.tool_name, req.decision_reason || req.description || input.description || '', body, reply);
     }
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: ev.request_id, response: {} } });
   }
 
   answer(qid, answers, skip) {
+    if (this.answerApproval(qid, answers, skip)) return;
     const p = this.pendingQ;
     if (!p || p.requestId !== qid) throw new Error('這個提問已經失效');
     this.pendingQ = null;
@@ -621,6 +665,7 @@ class ClaudeAgent extends Agent {
   interrupt() {
     if (!this.inTurn) return;
     this.interrupting = true;
+    this.expireApprovals('已中斷');
     if (this.pendingQ) this.answer(this.pendingQ.requestId, null, true);
     this.write({ type: 'control_request', request_id: uid(), request: { subtype: 'interrupt' } });
   }
@@ -937,12 +982,24 @@ class CodexAgent extends Agent {
         this.setStatus('waiting', '等你回答問題');
         return;
       }
-      // 略過授權模式下理論上不會來；保險起見一律同意
+      // 要動手前來問：全開照舊直接同意；其他變成核准卡片（新版 accept／decline，舊版 approved／denied）
       case 'item/commandExecution/requestApproval':
-      case 'item/fileChange/requestApproval': return this.reply(m.id, { decision: 'accept' });
+      case 'item/fileChange/requestApproval':
       case 'execCommandApproval':
-      case 'applyPatchApproval': return this.reply(m.id, { decision: 'approved' });
-      case 'item/permissions/requestApproval': return this.reply(m.id, { permissions: p.permissions || {}, scope: 'turn' });
+      case 'applyPatchApproval':
+      case 'item/permissions/requestApproval': {
+        const legacy = m.method === 'execCommandApproval' || m.method === 'applyPatchApproval';
+        const perms = m.method === 'item/permissions/requestApproval';
+        const yes = perms ? { permissions: p.permissions || {}, scope: 'turn' } : { decision: legacy ? 'approved' : 'accept' };
+        const no = perms ? { permissions: {}, scope: 'turn' } : { decision: legacy ? 'denied' : 'decline' };
+        if (permOf(this.cfg) === 'full') return this.reply(m.id, yes);
+        const tool = perms ? '權限' : /fileChange|Patch/.test(m.method) ? '檔案變更' : '指令';
+        const cmd = Array.isArray(p.command) ? p.command.join(' ') : p.command;
+        const known = p.itemId && this.findItem(this.itemMap.get(p.itemId));
+        const rest = Object.fromEntries(Object.entries(p).filter(([k]) => !['threadId', 'turnId', 'itemId', 'conversationId', 'callId', 'reason'].includes(k)));
+        const body = cmd ? cmd + (p.cwd ? `\n（在 ${p.cwd}）` : '') : (known?.input ? String(known.input) : JSON.stringify(rest, null, 2));
+        return this.askApproval(m.id, tool, p.reason || '', body, ok => this.reply(m.id, ok ? yes : no));
+      }
       case 'mcpServer/elicitation/request': return this.reply(m.id, { action: 'decline' });
       default: return this.replyError(m.id, `agent-web 不支援 ${m.method}`);
     }
@@ -968,6 +1025,7 @@ class CodexAgent extends Agent {
       case 'turn/completed': {
         const t = p.turn || {};
         this.turnId = null;
+        this.expireApprovals('這一輪已結束');
         if (this.pendingQ) { this.patchItem(this.pendingQ.itemId, { answer: { skipped: true, note: '這一輪已結束' } }); this.pendingQ = null; }
         const err = t.error?.message || (t.status === 'failed' ? '失敗' : null);
         const a = this.tokTotal || {}, b = this.tokStart || {};
@@ -1024,6 +1082,7 @@ class CodexAgent extends Agent {
   }
 
   answer(qid, answers, skip) {
+    if (this.answerApproval(qid, answers, skip)) return;
     const p = this.pendingQ;
     if (!p || String(p.rpcId) !== String(qid)) throw new Error('這個提問已經失效');
     this.pendingQ = null;
@@ -1038,6 +1097,7 @@ class CodexAgent extends Agent {
   }
 
   interrupt() {
+    this.expireApprovals('已中斷');
     if (this.pendingQ) this.answer(this.pendingQ.rpcId, null, true);
     if (this.turnId) this.rpc('turn/interrupt', { threadId: this.state.sessionId, turnId: this.turnId }).catch(e => this.notice(`中斷失敗：${e.message}`, 'error'));
   }
