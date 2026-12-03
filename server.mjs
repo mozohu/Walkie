@@ -2769,7 +2769,7 @@ const SERVER_SIG = (() => {
   for (const f of fs.readdirSync(ROOT).filter(f => f.endsWith('.mjs')).sort()) h.update(f + '\0').update(fs.readFileSync(path.join(ROOT, f)));
   return h.digest('hex');
 })();
-const VERSION_FILES = ['index.html', 'sw.js', 'pwa-install.js', 'dropdown.js', 'manifest.webmanifest'];
+const VERSION_FILES = ['index.html', 'admin.html', 'sw.js', 'pwa-install.js', 'dropdown.js', 'i18n.js', 'manifest.webmanifest'];
 let versionCache = { key: '', v: null };
 function appVersion() {
   const stats = VERSION_FILES.map(f => { try { return fs.statSync(path.join(ROOT, 'public', f)).mtimeMs; } catch { return 0; } });

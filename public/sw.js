@@ -12,7 +12,7 @@ const SW_I18N = {
   ko: { '離線中，管理介面需要連線': '오프라인 상태입니다. 관리 화면은 연결이 필요합니다', '分享檔案': '공유 파일', '通知': '알림' },
 };
 const t = s => (SW_I18N[LANG] || {})[s] || s;
-const CACHE = 'agent-web-v6';   // v2：圖示改成每台主機不同；v3：管理介面（admin）不寫進主畫面快取；v4：推播通知；v5：分享進來的東西；v6：語音辨識器卡死的修正
+const CACHE = 'agent-web-v7';   // v7：多國語系（i18n.js／dropdown.js 改帶 ?v= 版本，舊快取整批清掉）；v2：圖示改成每台主機不同；v3：管理介面（admin）不寫進主畫面快取；v4：推播通知；v5：分享進來的東西；v6：語音辨識器卡死的修正
 const SHELL = ['./', 'manifest.webmanifest', 'pwa-install.js'];
 // 從別的 App（LINE、Chrome、相簿…）分享進來的東西先寄放在這個快取，頁面開起來再取走。
 // ★ 一定要和畫面殼分開，activate 清舊快取時才不會把還沒取走的分享清掉。

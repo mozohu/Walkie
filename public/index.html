@@ -15,8 +15,8 @@
 <meta name="apple-mobile-web-app-title" content="{{APP_SHORT}}">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 {{I18N}}
-<script src="i18n.js"></script>
-<script src="dropdown.js"></script>
+<script src="i18n.js?v={{APP_VERSION}}"></script>
+<script src="dropdown.js?v={{APP_VERSION}}"></script>
 <script type="module">
 // ★ 要在頁面很早期就掛上 beforeinstallprompt 的監聽
 import { pwaInstall } from './pwa-install.js';

@@ -71,7 +71,7 @@ try:
     s, h = get('/', {'Accept-Language': 'fr, ko;q=0.5'}); mark(inj(h)['lang'] == 'ko', 'Accept-Language 清單裡找得到的就用')
     s, h = get('/admin', {'Accept-Language': 'en', 'Cookie': cookie()}); i = inj(h)
     mark(s == 200 and i and i['lang'] == 'en', '管理頁也嵌字典', str(s))
-    mark("<script src=\"i18n.js\"></script>" in h and '{{I18N}}' not in h, '管理頁載 i18n.js、樣板都換掉')
+    mark(re.search(r'<script src="i18n\.js\?v=[0-9a-f]{12}"></script>', h) and '{{I18N}}' not in h and '{{APP_VERSION}}' not in h, '管理頁載 i18n.js（帶版本，換版不吃舊快取）、樣板都換掉')
     # manifest
     s, m = get('/manifest.webmanifest', {'Accept-Language': 'en'}); m = json.loads(m)
     mark(m.get('lang') == 'en' and not re.search(r'[㐀-鿿]', m.get('description', '')), 'manifest 照語言：lang=en、description 英文', m.get('description'))
